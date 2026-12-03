@@ -40,6 +40,16 @@ def open_file(filepath: str) -> Optional[str]:
     return None
 
 
+def new_file() -> bool:
+    """Start a new scene file from the startup file in Blender.
+
+    Uses the startup file of the active application template, like
+    'File > New'. Unsaved changes are discarded without a prompt.
+    """
+    result = bpy.ops.wm.read_homefile()
+    return result == {'FINISHED'}
+
+
 def save_file(filepath: str, copy: bool = False) -> Optional[str]:
     """Save the open scene file."""
 
