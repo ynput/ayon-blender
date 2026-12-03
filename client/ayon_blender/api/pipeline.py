@@ -33,9 +33,6 @@ from ayon_core.pipeline import (
 from ayon_core.pipeline.context_tools import (
     get_current_task_entity
 )
-from ayon_core.pipeline.workfile.task_usage import (
-    install_task_usage_tracker,
-)
 from ayon_core.lib import (
     Logger,
     register_event_callback,
@@ -43,7 +40,18 @@ from ayon_core.lib import (
     filter_profiles
 )
 from ayon_core.settings import get_project_settings
-from ayon_core.tools.task_in_use import install_task_in_use_notifier
+# TODO: Import directly once 'package.py' requires an ayon-core version
+#   with task in-use notification (ynput/ayon-core#2160). Until then the
+#   addon also works with older ayon-core versions.
+try:
+    from ayon_core.pipeline.workfile.task_usage import (
+        install_task_usage_tracker,
+    )
+    from ayon_core.tools.task_in_use import install_task_in_use_notifier
+    HAS_TASK_IN_USE = True
+except ImportError:
+    HAS_TASK_IN_USE = False
+
 from ayon_blender import BLENDER_ADDON_ROOT
 
 from . import colorspace
@@ -99,7 +107,7 @@ class BlenderHost(HostBase, IWorkfileHost, IPublishHost, ILoadHost):
         """Override install method from HostBase.
         Install Blender host functionality."""
         install()
-        if not IS_HEADLESS:
+        if HAS_TASK_IN_USE and not IS_HEADLESS:
             install_task_usage_tracker(self)
 
     def get_containers(self) -> Iterator:
@@ -222,7 +230,8 @@ def install():
 
     if not IS_HEADLESS:
         ops.register()
-        install_task_in_use_notifier()
+        if HAS_TASK_IN_USE:
+            install_task_in_use_notifier()
 
         # should be performed after registering the plugin
         _deferred_build_workfile_from_template(on_app_launched=True)
