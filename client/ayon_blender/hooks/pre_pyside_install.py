@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import hashlib
 from platform import system
 
 from ayon_applications import LaunchTypes, PreLaunchHook
@@ -15,15 +16,21 @@ from ayon_core.lib import get_launcher_local_dir
 VERSION_FOLDER_RE = re.compile(r"^(\d+)\.(\d+)(?:\.\d+)?$")
 
 
+def get_path_hash(path: str) -> str:
+    return hashlib.sha256(
+        path.encode("utf-8")
+    ).hexdigest()[:8]
+
+
 class InstallPySideToBlender(PreLaunchHook):
     """Install Qt bindings to 'application_packages' within AYON's local storage.
 
-    Prelaunch hook does 5 things:
+    Prelaunch hook does 4 things:
     1.) Blender's Python packages are pushed to the beginning of PYTHONPATH.
     2.) Check if Blender has installed Qt bindings. Return if found.
-    3.) Check for application packages dir and add to PYTHONPATH.
-    4.) Try to import Qt bindings from application packages. Return if found.
-    4.) Install Qt bindings into application packages dir. Add to PYTHONPATH.
+    3.) Add hashed 'application_packages' dir after Blender's packages and
+        check if Qt bindings are importable from it. Return if found.
+    4.) Install Qt bindings into 'application_packages'.
 
     For pipeline implementation is required to have Qt bindings available on PYTHONPATH.
     """
@@ -189,43 +196,47 @@ class InstallPySideToBlender(PreLaunchHook):
         if not os.path.exists(python_executable):
             self.log.warning(
                 "Couldn't find python executable for blender. {}".format(
-                    executable
+                    python_executable
                 )
             )
             return
-
-        # Check if application packages dir exists for Blender's Python version
-        python_minor = self.get_python_version(python_executable)
-        local_dir = get_launcher_local_dir()
-        app_packages = os.path.join(
-            local_dir, "application_packages", f"blender-py{python_minor}"
-        )
-
-        # Change PYTHONPATH to contain blender's packages as first
-        python_paths = [
+        # Always keep Blender's own packages ahead of AYON's PYTHONPATH
+        blender_python_paths = [
             python_lib,
             os.path.join(python_lib, "site-packages"),
         ]
+        self.prepend_to_pythonpath(blender_python_paths)
 
-        # Append application packages dir to Python path, if it exists
-        if os.path.exists(app_packages):
-            python_paths.append(app_packages)
-        self.prepend_to_pythonpath(python_paths)
-
-        # Check if Qt bindings are available
+        # Check if Qt bindings are already available (e.g. bundled or IT setup)
         if self.is_pyside_installed(python_executable, qt_binding):
             self.log.debug("Qt bindings are available.")
             return
 
-        # Install PySide2 into application packages
+        short_hash = get_path_hash(python_executable)
+        app_packages = get_launcher_local_dir(
+            "application_packages", f"blender-py{short_hash}"
+        )
+        # Place application packages right after Blender's own packages
+        self.prepend_to_pythonpath(blender_python_paths + [app_packages])
+
+        if os.path.exists(app_packages) and self.is_pyside_installed(
+            python_executable, qt_binding
+        ):
+            self.log.debug("Qt bindings are available in application packages.")
+            return
+
+        self.log.warning(
+            "Could not import %s, will attempt to install it.",
+            qt_binding,
+        )
+
+        # Install Qt bindings into application packages
         result = self.install_pyside(
             python_executable,
             qt_binding,
             qt_binding_version,
             app_packages,
         )
-        if app_packages not in python_paths:
-            self.prepend_to_pythonpath([app_packages])
 
         if result:
             self.log.info(
@@ -236,26 +247,8 @@ class InstallPySideToBlender(PreLaunchHook):
                 "Failed to install %s module to application packages.", qt_binding
             )
 
-    def get_python_version(self, python_executable):
-        """Return the major.minor version of given Python executable."""
-        result = subprocess.run(
-            [python_executable, "--version"],
-            capture_output=True,
-            text=True,
-        )
-        output = result.stdout.strip() or result.stderr.strip()
-        match = re.search(r"(\d+\.\d+)", output)
-        if not match:
-            raise RuntimeError(
-                f"Could not parse Python version from: {output!r}"
-            )
-
-        version = match.group(1)
-        self.log.debug(f"Blender Python version: {version}")
-        return version
-
     def prepend_to_pythonpath(self, paths: list[str]):
-        """Prepend given paths to PYTHONPATH"""
+        """Prepend given paths to PYTHONPATH, keeping first occurrence."""
         python_path = self.launch_context.env.get("PYTHONPATH") or ""
         for path in python_path.split(os.pathsep):
             if path:
@@ -325,8 +318,4 @@ class InstallPySideToBlender(PreLaunchHook):
                 "%s imported with blender's python.", qt_binding
             )
             return True
-        self.log.warning(
-            "Could not import %s, will attempt to install it.",
-            qt_binding,
-        )
         return False
