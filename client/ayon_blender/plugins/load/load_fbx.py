@@ -86,7 +86,13 @@ class FbxModelLoader(plugin.BlenderLoader):
         nodes = list(container.children)
 
         for obj in nodes:
+            # Keep the root's transform, e.g. the axis and unit conversion
+            # the FBX importer applies to it
+            parent_inverse = (
+                container.matrix_basis @ obj.matrix_parent_inverse
+            )
             obj.parent = asset_group
+            obj.matrix_parent_inverse = parent_inverse
 
         bpy.data.objects.remove(container)
 
