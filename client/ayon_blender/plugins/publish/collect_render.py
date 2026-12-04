@@ -9,6 +9,7 @@ import clique
 import bpy
 
 from ayon_blender.api import colorspace, plugin, lib, render_lib
+from ayon_core.pipeline.publish import PublishError
 
 
 def files_as_sequence(files) -> list[str]:
@@ -37,13 +38,13 @@ class RenderColorspaceData(TypedDict):
 
     Attributes:
         colorspaceConfig (str): Path to the OCIO configuration file.
-        colorspaceDisplay (str): Display device name.
-        colorspaceView (str): View transform name.
+        sceneDisplay (str): Display device name.
+        sceneView (str): View transform name.
         colorspace (str): Colorspace of the output image.
     """
     colorspaceConfig: str
-    colorspaceDisplay: str
-    colorspaceView: str
+    sceneDisplay: str
+    sceneView: str
     colorspace: str
 
 
@@ -78,8 +79,8 @@ class CollectBlenderRender(plugin.BlenderInstancePlugin):
 
         comp_output_node: "bpy.types.CompositorNodeOutputFile" = (
             instance.data["transientData"]["instance_node"])
-        frame_start: int = instance.data["frameStartHandle"]
-        frame_end: int = instance.data["frameEndHandle"]
+        frame_start: int = int(instance.data["frameStartHandle"])
+        frame_end: int = int(instance.data["frameEndHandle"])
         creator_attributes: dict = instance.data["creator_attributes"]
         frame_step: int = creator_attributes.get("step", 1)
         review: bool = creator_attributes.get("review", False)
@@ -176,8 +177,8 @@ class CollectBlenderRender(plugin.BlenderInstancePlugin):
 
         return {
             "colorspaceConfig": ocio_path,
-            "colorspaceDisplay": display,
-            "colorspaceView": view,
+            "sceneDisplay": display,
+            "sceneView": view,
             "colorspace": colorspace
         }
 
@@ -363,7 +364,8 @@ class CollectBlenderRender(plugin.BlenderInstancePlugin):
         # in the filename Blender uses the last one for the frame number.
         match = re.search(r"(#+)[^#]+$", filename)
         if not match:
-            raise ValueError(
+            raise PublishError(
+                "There are no valid output filepaths detected, please configure it first."
                 f"Path '{path_with_frame_token}' does not contain a frame "
                 "token '#'."
             )
