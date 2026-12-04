@@ -44,12 +44,15 @@ from ayon_core.settings import get_project_settings
 #   with task in-use notification (ynput/ayon-core#2160). Until then the
 #   addon also works with older ayon-core versions.
 try:
+    from ayon_core.host import ITaskInUseHost
     from ayon_core.pipeline.workfile.task_usage import (
         install_task_usage_tracker,
     )
-    from ayon_core.tools.task_in_use import install_task_in_use_notifier
     HAS_TASK_IN_USE = True
 except ImportError:
+    class ITaskInUseHost:
+        """Interface is not available in older ayon-core versions."""
+
     HAS_TASK_IN_USE = False
 
 from ayon_blender import BLENDER_ADDON_ROOT
@@ -92,7 +95,9 @@ _is_opening_workfile_template = False
 _build_template_timers: Dict[bool, Callable] = {}
 
 
-class BlenderHost(HostBase, IWorkfileHost, IPublishHost, ILoadHost):
+class BlenderHost(
+    HostBase, IWorkfileHost, IPublishHost, ILoadHost, ITaskInUseHost
+):
     name = "blender"
 
     def get_app_information(self):
@@ -230,8 +235,6 @@ def install():
 
     if not IS_HEADLESS:
         ops.register()
-        if HAS_TASK_IN_USE:
-            install_task_in_use_notifier()
 
         # should be performed after registering the plugin
         _deferred_build_workfile_from_template(on_app_launched=True)
