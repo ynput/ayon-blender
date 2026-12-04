@@ -102,6 +102,9 @@ class LoadImageShaderEditor(plugin.BlenderLoader):
             # Create a new material
             current_material = bpy.data.materials.new(name="material")
             cur_obj.data.materials.append(current_material)
+            # The loader tool passes the same options dict to every product
+            # loaded in one go, so the next products load into this material
+            options["material_slot"] = len(cur_obj.data.materials) - 1
         else:
             current_material = cur_obj.data.materials[material_slot]
 
