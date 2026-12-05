@@ -71,30 +71,33 @@ class FbxModelLoader(plugin.BlenderLoader):
         parent = bpy.context.scene.collection
 
         imported_objects = lib.get_selection()
-        container = None
+        roots = [obj for obj in imported_objects if not obj.parent]
 
-        for imported_object in imported_objects:
-            if not imported_object.parent:
-                container = imported_object
-                break
-
-        assert container, "No asset group found"
+        assert roots, "No objects found in the FBX file"
 
         # Children must be linked before parents,
         # otherwise the hierarchy will break
         objects = []
-        nodes = list(container.children)
+        if len(roots) == 1 and roots[0].type == "EMPTY":
+            # A single root empty, e.g. the asset group of a Blender
+            # publish, is replaced by the AYON asset group
+            container = roots[0]
+            nodes = list(container.children)
 
-        for obj in nodes:
-            # Keep the root's transform, e.g. the axis and unit conversion
-            # the FBX importer applies to it
-            parent_inverse = (
-                container.matrix_basis @ obj.matrix_parent_inverse
-            )
-            obj.parent = asset_group
-            obj.matrix_parent_inverse = parent_inverse
+            for obj in nodes:
+                # Keep the root's transform, e.g. the axis and unit
+                # conversion the FBX importer applies to it
+                parent_inverse = (
+                    container.matrix_basis @ obj.matrix_parent_inverse
+                )
+                obj.parent = asset_group
+                obj.matrix_parent_inverse = parent_inverse
 
-        bpy.data.objects.remove(container)
+            bpy.data.objects.remove(container)
+        else:
+            nodes = roots
+            for obj in nodes:
+                obj.parent = asset_group
 
         for obj in nodes:
             objects.append(obj)
