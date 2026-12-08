@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import logging
 from pathlib import Path
-from typing import Dict
+from typing import Dict, List
 
 import bpy
 import bpy.utils.previews
@@ -28,6 +28,7 @@ from . import render_lib
 logger = logging.getLogger(__name__)
 
 PREVIEW_COLLECTIONS: Dict = dict()
+ADDON_KEYMAPS: List = list()
 TIMER_INTERVAL: float = 0.01
 
 
@@ -119,17 +120,6 @@ class LaunchManager(LaunchToolOperator):
     # def execute(self, context):
     #     IPCHostTools.show_sceneinventory()
     #     return {"FINISHED"}
-
-
-class LaunchLibrary(LaunchToolOperator):
-    """Launch Library Loader."""
-
-    bl_idname = "wm.library_loader"
-    bl_label = "Library..."
-
-    def execute(self, context):
-        IPCHostTools.show_loader()
-        return {"FINISHED"}
 
 
 class LaunchWorkFiles(LaunchToolOperator):
@@ -340,19 +330,11 @@ class TOPBAR_MT_ayon(bpy.types.Menu):
         project_settings = get_project_settings(project_name)
         if project_settings["core"]["tools"]["ayon_menu"].get(
             "version_up_current_workfile"):
-                layout.separator()
-                layout.operator(
-                    VersionUpWorkfile.bl_idname,
-                    text="Version Up Workfile"
-                )
-                wm = bpy.context.window_manager
-                keyconfigs = wm.keyconfigs
-                keymap = keyconfigs.addon.keymaps.new(name='Window', space_type='EMPTY')
-                keymap.keymap_items.new(
-                    VersionUpWorkfile.bl_idname, 'S',
-                    'PRESS', ctrl=True, alt=True
-                )
-                bpy.context.window_manager.keyconfigs.addon.keymaps.update()
+            layout.separator()
+            layout.operator(
+                VersionUpWorkfile.bl_idname,
+                text="Version Up Workfile"
+            )
 
         layout.separator()
         layout.operator(LaunchWorkFiles.bl_idname, text="Work Files...")
@@ -366,7 +348,6 @@ class TOPBAR_MT_ayon(bpy.types.Menu):
             icon_value=pyblish_menu_icon_id,
         )
         layout.operator(LaunchManager.bl_idname, text="Manage...")
-        layout.operator(LaunchLibrary.bl_idname, text="Library...")
         layout.separator()
         layout.operator(SetFrameRange.bl_idname, text="Set Frame Range")
         layout.operator(SetResolution.bl_idname, text="Set Resolution")
@@ -391,7 +372,6 @@ classes = [
     LaunchLoader,
     LaunchPublisher,
     LaunchManager,
-    LaunchLibrary,
     LaunchWorkFiles,
     SetFrameRange,
     SetResolution,
@@ -409,6 +389,31 @@ classes = [
 ]
 
 
+def register_keymaps():
+    """Register the Version Up Workfile hotkey if enabled in settings."""
+    project_settings = get_project_settings(get_current_project_name())
+    if not project_settings["core"]["tools"]["ayon_menu"].get(
+            "version_up_current_workfile"):
+        return
+
+    keyconfig = bpy.context.window_manager.keyconfigs.addon
+    if keyconfig is None:
+        return
+
+    keymap = keyconfig.keymaps.new(name="Window", space_type="EMPTY")
+    keymap_item = keymap.keymap_items.new(
+        VersionUpWorkfile.bl_idname, "S", "PRESS", ctrl=True, alt=True
+    )
+    ADDON_KEYMAPS.append((keymap, keymap_item))
+
+
+def unregister_keymaps():
+    """Unregister the hotkeys registered by `register_keymaps`."""
+    for keymap, keymap_item in ADDON_KEYMAPS:
+        keymap.keymap_items.remove(keymap_item)
+    ADDON_KEYMAPS.clear()
+
+
 def register():
     "Register the operators and menu."
 
@@ -420,11 +425,12 @@ def register():
     for cls in classes:
         bpy.utils.register_class(cls)
     bpy.types.TOPBAR_MT_editor_menus.append(draw_ayon_menu)
+    register_keymaps()
 
 
 def unregister():
     """Unregister the operators and menu."""
-
+    unregister_keymaps()
 
     # Shutdown IPC server
     IPCHostTools.shutdown()

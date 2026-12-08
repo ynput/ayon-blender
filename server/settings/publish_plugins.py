@@ -22,8 +22,8 @@ def validate_json_dict(value):
 
 class ValidatePluginModel(BaseSettingsModel):
     enabled: bool = SettingsField(True)
-    optional: bool = SettingsField(title="Optional")
-    active: bool = SettingsField(title="Active")
+    optional: bool = SettingsField(False, title="Optional")
+    active: bool = SettingsField(False, title="Active")
 
 
 def evaluation_mode_enum():
@@ -104,6 +104,7 @@ class ExtractUSDModel(BaseSettingsModel):
         description="Whether to use USD instancing for duplicated objects or not."
     )
     overrides: list[str] = SettingsField(
+        default_factory=list,
         enum_resolver=extract_model_usd_overrides_enum,
         title="Exposed Overrides",
         description=(
@@ -137,22 +138,22 @@ class AlembicEvaluationModeModel(BaseSettingsModel):
 
 
 class ValidateFileSavedModel(BaseSettingsModel):
-    enabled: bool = SettingsField(title="ValidateFileSaved")
-    optional: bool = SettingsField(title="Optional")
-    active: bool = SettingsField(title="Active")
+    enabled: bool = SettingsField(False, title="ValidateFileSaved")
+    optional: bool = SettingsField(False, title="Optional")
+    active: bool = SettingsField(False, title="Active")
 
 
 class ExtractBlendActionModel(BaseSettingsModel):
     enabled: bool = SettingsField(True)
-    optional: bool = SettingsField(title="Optional")
-    active: bool = SettingsField(title="Active")
+    optional: bool = SettingsField(False, title="Optional")
+    active: bool = SettingsField(False, title="Active")
     compress: bool = SettingsField(True, title="Compress")
 
 
 class ExtractBlendModel(BaseSettingsModel):
     enabled: bool = SettingsField(True)
-    optional: bool = SettingsField(title="Optional")
-    active: bool = SettingsField(title="Active")
+    optional: bool = SettingsField(False, title="Optional")
+    active: bool = SettingsField(False, title="Active")
     families: list[str] = SettingsField(
         default_factory=list,
         title="Families"
@@ -173,18 +174,24 @@ class ExtractBlendModel(BaseSettingsModel):
 
 class ExtractBlendAnimationModel(BaseSettingsModel):
     enabled: bool = SettingsField(True)
-    optional: bool = SettingsField(title="Optional")
-    active: bool = SettingsField(title="Active")
+    optional: bool = SettingsField(False, title="Optional")
+    active: bool = SettingsField(False, title="Active")
     compress: bool = SettingsField(False, title="Compress")
 
 
 class ExtractPlayblastModel(BaseSettingsModel):
     enabled: bool = SettingsField(True)
-    optional: bool = SettingsField(title="Optional")
-    active: bool = SettingsField(title="Active")
+    optional: bool = SettingsField(False, title="Optional")
+    active: bool = SettingsField(False, title="Active")
     presets: str = SettingsField("", title="Presets", widget="textarea")
     compress: bool = SettingsField(False, title="Compress")
-
+    background_images: bool = SettingsField(
+        False, title="Background Images",
+        description=(
+            "When enabled, publishing the playblast will also include background images in the capture. "
+            "Only active for Blender 5.2 or newer."
+        )
+    )
     @validator("presets")
     def validate_json(cls, value):
         return validate_json_dict(value)
@@ -258,6 +265,16 @@ class PublishPluginsModel(BaseSettingsModel):
         default_factory=ValidatePluginModel,
         title="Validate Frame Range",
         description="Checks if scene frame range matches AYON project values for the context.",
+    )
+    ValidateResolutionSetting: ValidatePluginModel = SettingsField(
+        default_factory=ValidatePluginModel,
+        title="Validate Resolution Setting",
+        description="Checks if the resolution setting matches AYON project values for the context.",
+    )
+    ValidateSceneColorspace: ValidatePluginModel = SettingsField(
+        default_factory=ValidatePluginModel,
+        title="Validate Scene Colorspace",
+        description="Checks the scene display, view, exposure, gamma and working space match the workfile color management settings.",
     )
     ExtractBlend: ExtractBlendModel = SettingsField(
         default_factory=ExtractBlendModel,
@@ -388,6 +405,16 @@ DEFAULT_BLENDER_PUBLISH_SETTINGS = {
         "optional": True,
         "active": True
     },
+    "ValidateResolutionSetting": {
+        "enabled": True,
+        "optional": True,
+        "active": True
+    },
+    "ValidateSceneColorspace": {
+        "enabled": True,
+        "optional": True,
+        "active": True
+    },
     "ExtractBlend": {
         "enabled": True,
         "optional": True,
@@ -460,9 +487,8 @@ DEFAULT_BLENDER_PUBLISH_SETTINGS = {
             {
                 "model": {
                     "image_settings": {
-                        "file_format": "JPEG",
-                        "color_mode": "RGB",
-                        "quality": 100
+                        "file_format": "PNG",
+                        "color_mode": "RGB"
                     },
                     "display_options": {
                         "shading": {
@@ -481,9 +507,8 @@ DEFAULT_BLENDER_PUBLISH_SETTINGS = {
                 },
                 "rig": {
                     "image_settings": {
-                        "file_format": "JPEG",
-                        "color_mode": "RGB",
-                        "quality": 100
+                        "file_format": "PNG",
+                        "color_mode": "RGB"
                     },
                     "display_options": {
                         "shading": {
@@ -517,7 +542,8 @@ DEFAULT_BLENDER_PUBLISH_SETTINGS = {
                 }
             },
             indent=4,
-        )
+        ),
+        "background_images": False,
     },
     "ExtractPlayblast": {
         "enabled": True,
@@ -544,7 +570,8 @@ DEFAULT_BLENDER_PUBLISH_SETTINGS = {
                 }
             },
             indent=4
-        )
+        ),
+        "background_images": False
     },
     "ExtractUSD": {
         "convert_orientation": False,
