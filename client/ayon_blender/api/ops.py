@@ -22,6 +22,7 @@ from ayon_core.pipeline.context_tools import (
 from ayon_core.tools.ipc_utils import IPCHostTools
 
 from .execution import process_main_thread_callbacks
+from . import lib
 from . import pipeline
 from . import render_lib
 
@@ -175,6 +176,74 @@ class CreateRenderSetup(bpy.types.Operator):
     def execute(self, context):
         # TODO: Likely don't want to hardcode this to just `Main`?
         render_lib.prepare_rendering(variant_name="Main")
+        return {"FINISHED"}
+
+
+class ResetContextSettings(bpy.types.Operator):
+    """Match scene settings to the new context after save to other task."""
+
+    bl_idname = "wm.ayon_reset_context"
+    bl_label = "Saving to different context"
+    bl_options = {"INTERNAL"}
+
+    frame_range: bpy.props.BoolProperty(
+        name="Frame Range",
+        description="Reset the scene frame range and FPS",
+        default=True,
+    )
+    resolution: bpy.props.BoolProperty(
+        name="Resolution",
+        description="Reset the render resolution",
+        default=True,
+    )
+    colorspace: bpy.props.BoolProperty(
+        name="Colorspace",
+        description="Reset the scene color management",
+        default=True,
+    )
+    instances: bpy.props.BoolProperty(
+        name="Publish instances",
+        description=(
+            "Update all publish instance's folder and task to match"
+            " the new folder and task"
+        ),
+        default=True,
+    )
+
+    @staticmethod
+    def _is_colorspace_enabled() -> bool:
+        settings = pipeline.get_blender_settings()
+        return settings["imageio"]["workfile"]["enabled"]
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=420)
+
+    def draw(self, context):
+        layout = self.layout
+        column = layout.column(align=True)
+        column.label(
+            text="You are saving your workfile into a different folder"
+            " or task."
+        )
+        column.label(
+            text="Would you like to update some settings to the new"
+            " context?"
+        )
+        layout.separator()
+        layout.prop(self, "frame_range")
+        layout.prop(self, "resolution")
+        if self._is_colorspace_enabled():
+            layout.prop(self, "colorspace")
+        layout.prop(self, "instances")
+
+    def execute(self, context):
+        pipeline.set_context_settings(
+            frame_range=self.frame_range,
+            resolution=self.resolution,
+            colorspace=self.colorspace and self._is_colorspace_enabled(),
+        )
+        if self.instances:
+            lib.update_content_on_context_change()
         return {"FINISHED"}
 
 
@@ -378,6 +447,7 @@ classes = [
     SetUnitScale,
     CreateRenderSetup,
     VersionUpWorkfile,
+    ResetContextSettings,
     CreateFirstWorkfileFromTemplate,
     BuildWorkfileFromTemplate,
     # UpdateWorkfileFromTemplate,
