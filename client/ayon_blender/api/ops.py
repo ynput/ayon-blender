@@ -49,13 +49,6 @@ def _process_app_events() -> float:
     return TIMER_INTERVAL
 
 
-class BlenderApplication:
-    @classmethod
-    def store_window(cls, identifier, window):
-        # TODO remove
-        print(f"Can't store window anymore '{identifier}'")
-
-
 class LaunchToolOperator(bpy.types.Operator):
     """A Base class for operators to launch a Qt app."""
 
@@ -117,10 +110,10 @@ class LaunchManager(LaunchToolOperator):
 
     bl_idname = "wm.ayon_manager"
     bl_label = "Manage..."
-    # TODO implement
-    # def execute(self, context):
-    #     IPCHostTools.show_sceneinventory()
-    #     return {"FINISHED"}
+
+    def execute(self, context):
+        IPCHostTools.show_scene_inventory()
+        return {"FINISHED"}
 
 
 class LaunchWorkFiles(LaunchToolOperator):
@@ -299,11 +292,11 @@ class OpenTemplate(LaunchToolOperator):
 
     bl_idname = "wm.ayon_open_template"
     bl_label = "Open Template"
-    # TODO implement
-    # def execute(self, context):
-    #     from .workfile_template_builder import open_template
-    #     open_template()
-    #     return {"FINISHED"}
+
+    def execute(self, context):
+        from .workfile_template_builder import open_template
+        open_template()
+        return {"FINISHED"}
 
 
 class CreatePlaceholder(LaunchToolOperator):
@@ -311,13 +304,11 @@ class CreatePlaceholder(LaunchToolOperator):
 
     bl_idname = "wm.ayon_create_placeholder"
     bl_label = "Create Placeholder"
-    # TODO implement
-    # def execute(self, context):
-    #     from .workfile_template_builder import create_placeholder
-    #     window = create_placeholder()
-    #     BlenderApplication.store_window(self.bl_idname, window)
-    #     self._window = window
-    #     return super().execute(context)
+
+    def execute(self, context):
+        from .workfile_template_builder import create_placeholder
+        create_placeholder()
+        return {"FINISHED"}
 
 
 class UpdatePlaceholder(LaunchToolOperator):
@@ -325,13 +316,15 @@ class UpdatePlaceholder(LaunchToolOperator):
 
     bl_idname = "wm.ayon_update_placeholder"
     bl_label = "Update Placeholder"
-    # TODO implement
-    # def execute(self, context):
-    #     from .workfile_template_builder import update_placeholder
-    #     window = update_placeholder()
-    #     BlenderApplication.store_window(self.bl_idname, window)
-    #     self._window = window
-    #     return super().execute(context)
+
+    def execute(self, context):
+        from .workfile_template_builder import update_placeholder
+        try:
+            update_placeholder()
+        except ValueError as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        return {"FINISHED"}
 
 
 class TOPBAR_MT_ayon_Templated_Workfile(bpy.types.Menu):

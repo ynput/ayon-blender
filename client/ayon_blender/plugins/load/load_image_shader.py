@@ -1,12 +1,11 @@
 from typing import Dict, List, Optional
 
-from qtpy import QtWidgets
 import bpy
 
-from ayon_core.tools.utils import host_tools
 from ayon_core.lib import EnumDef
 from ayon_blender.api import plugin, lib
 from ayon_core.pipeline import AYON_CONTAINER_ID
+from ayon_core.pipeline.load import LoadError
 
 
 class LoadImageShaderEditor(plugin.BlenderLoader):
@@ -77,14 +76,11 @@ class LoadImageShaderEditor(plugin.BlenderLoader):
         #  So we may want to investigate different approaches to this.
         cur_obj = self.get_selected_object()
         if cur_obj is None:
-            self.log.info(
-                "Load in Shader Editor: The process (image load) was "
-                "cancelled, because no object (mesh or surface) was selected "
-                "in Blender.")
-            self.display_warning(
-                "You did not select any object in Blender.\n"
-                "So this process is cancelled.")
-            return []
+            # The loader tool shows the error to the user
+            raise LoadError(
+                "Load in Shader Editor was cancelled, because no object"
+                " (mesh or surface) is selected in Blender."
+            )
 
         # If the currently selected object has one or more materials, let's use
         # the first one. If it has no material, let's create a new one.
@@ -189,13 +185,3 @@ class LoadImageShaderEditor(plugin.BlenderLoader):
         if image and not image.users:
             self.log.debug("Removing unused image: %s", image.name)
             bpy.data.images.remove(image)
-
-    def display_warning(self, message):
-        loader_gui_window = host_tools.get_tool_by_name("loader")
-
-        QtWidgets.QMessageBox.warning(
-            loader_gui_window,
-            "Warning",
-            message,
-            buttons=QtWidgets.QMessageBox.Ok,
-            defaultButton=QtWidgets.QMessageBox.Ok)
