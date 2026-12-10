@@ -52,7 +52,7 @@ _DEPENDENCY_TYPES = tuple(
     datablock_type
     for datablock_type in (
         getattr(bpy.types, name, None)
-        for name in ("Material", "Image", "NodeTree", "Texture")
+        for name in ("Material", "Image", "NodeTree", "Texture", "Text")
     )
     if datablock_type is not None
 )
