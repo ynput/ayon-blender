@@ -9,6 +9,8 @@ import bpy
 import pyblish.api
 
 from ayon_core.host import (
+    ContextChangeData,
+    ContextChangeReason,
     HostBase,
     IWorkfileHost,
     IPublishHost,
@@ -18,10 +20,12 @@ from ayon_core.pipeline import (
     schema,
     register_loader_plugin_path,
     register_creator_plugin_path,
+    register_inventory_action_path,
     register_workfile_build_plugin_path,
     deregister_loader_plugin_path,
     deregister_creator_plugin_path,
     deregister_workfile_build_plugin_path,
+    deregister_inventory_action_path,
     AYON_CONTAINER_ID,
     AVALON_CONTAINER_ID,
     get_current_project_name
@@ -38,6 +42,7 @@ from ayon_core.lib import (
 from ayon_core.settings import get_project_settings
 from ayon_blender import BLENDER_ADDON_ROOT
 
+from . import colorspace
 from . import lib
 from . import ops
 
@@ -58,13 +63,13 @@ from .workio import (
     current_file,
     has_unsaved_changes,
     file_extensions,
-    work_root,
 )
 
 PLUGINS_DIR = os.path.join(BLENDER_ADDON_ROOT, "plugins")
 PUBLISH_PATH = os.path.join(PLUGINS_DIR, "publish")
 LOAD_PATH = os.path.join(PLUGINS_DIR, "load")
 CREATE_PATH = os.path.join(PLUGINS_DIR, "create")
+INVENTORY_ACTION_PATH = os.path.join(PLUGINS_DIR, "inventory")
 WORKFILE_BUILD_PATH = os.path.join(PLUGINS_DIR, "workfile_build")
 
 ORIGINAL_EXCEPTHOOK = sys.excepthook
@@ -142,18 +147,6 @@ class BlenderHost(HostBase, IWorkfileHost, IPublishHost, ILoadHost):
         """
         return has_unsaved_changes()
 
-    def work_root(self, session) -> str:
-        """Override work_root method from IWorkfileHost.
-        Modify workdir per host.
-
-        Args:
-            session (dict): Session context data.
-
-        Returns:
-            str: Path to new workdir.
-        """
-        return work_root(session)
-
     def get_context_data(self) -> dict:
         """Override abstract method from IPublishHost.
         Get global data related to creation-publishing from workfile.
@@ -177,6 +170,20 @@ class BlenderHost(HostBase, IWorkfileHost, IPublishHost, ILoadHost):
         """
         bpy.context.scene[AYON_PROPERTY] = data
 
+    def _after_context_change(self, context_change_data: ContextChangeData):
+        """Offer to match the scene to the new context when saving into it.
+
+        Args:
+            context_change_data (ContextChangeData): Object with information
+                about context change.
+        """
+        super()._after_context_change(context_change_data)
+        if IS_HEADLESS:
+            return
+
+        if context_change_data.reason == ContextChangeReason.workfile_save:
+            lib.prompt_reset_context()
+
 
 def pype_excepthook_handler(*args):
     traceback.print_exception(*args)
@@ -191,6 +198,7 @@ def install():
 
     register_loader_plugin_path(str(LOAD_PATH))
     register_creator_plugin_path(str(CREATE_PATH))
+    register_inventory_action_path(str(INVENTORY_ACTION_PATH))
     register_workfile_build_plugin_path(str(WORKFILE_BUILD_PATH))
 
     if lib.get_blender_version() < (5, 0, 0):
@@ -222,6 +230,7 @@ def uninstall():
 
     deregister_loader_plugin_path(str(LOAD_PATH))
     deregister_creator_plugin_path(str(CREATE_PATH))
+    deregister_inventory_action_path(str(INVENTORY_ACTION_PATH))
     deregister_workfile_build_plugin_path(str(WORKFILE_BUILD_PATH))
 
     if not IS_HEADLESS:
@@ -286,13 +295,15 @@ def get_frame_range(task_entity=None) -> Union[Dict[str, int], None]:
 
 def set_context_settings(frame_range: bool = True,
                          resolution: bool = True,
-                         scene_units: bool = False):
+                         scene_units: bool = False,
+                         colorspace: bool = False):
     """Set context settings for the current scene.
 
     Args:
         frame_range (bool): Set frame range context variable.
         resolution (bool): Set resolution context variable.
         scene_units (bool): Set scene units context variable.
+        colorspace (bool): Set the workfile color management from settings.
     """
     task_entity = get_current_task_entity()
     if not task_entity:
@@ -304,6 +315,8 @@ def set_context_settings(frame_range: bool = True,
         set_resolution(task_entity)
     if scene_units:
         set_unit_scale_from_settings(scene_units=scene_units)
+    if colorspace:
+        set_colorspace_from_settings()
 
 
 def set_frame_range(entity: dict):
@@ -379,6 +392,24 @@ def set_unit_scale_from_settings(blender_settings=None, scene_units=False):
         bpy.context.scene.unit_settings.scale_length = unit_scale
 
 
+def set_colorspace_from_settings(blender_settings=None):
+    if blender_settings is None:
+        blender_settings = get_blender_settings()
+    workfile_settings = blender_settings["imageio"]["workfile"]
+    if not workfile_settings["enabled"]:
+        return
+    colorspace.set_scene_colorspace(
+        bpy.context.scene,
+        display=workfile_settings["display"],
+        view=workfile_settings["view"],
+        look=workfile_settings["look"],
+        working_space=workfile_settings["working_space"],
+        sequencer_colorspace=workfile_settings["sequencer_colorspace"],
+        exposure=workfile_settings["exposure"],
+        gamma=workfile_settings["gamma"],
+    )
+
+
 def get_blender_settings(project_name=None) -> Dict:
     if not project_name:
         project_name = get_current_project_name()
@@ -398,6 +429,7 @@ def on_new():
         set_frame_range(task_entity)
 
     set_unit_scale_from_settings(blender_settings=settings)
+    set_colorspace_from_settings(blender_settings=settings)
 
     if not IS_HEADLESS:
         _deferred_build_workfile_from_template()
@@ -477,6 +509,9 @@ def on_open():
         set_resolution(task_entity)
     if set_frames_startup:
         set_frame_range(task_entity)
+
+    if settings["imageio"]["workfile"]["apply_on_opening"]:
+        set_colorspace_from_settings(blender_settings=settings)
 
     unit_scale_settings = settings.get("unit_scale_settings")
     unit_scale_enabled = unit_scale_settings.get("enabled")
