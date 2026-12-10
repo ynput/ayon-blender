@@ -31,22 +31,19 @@ class FbxModelLoader(plugin.BlenderLoader):
     color = "orange"
 
     def _remove(self, asset_group, remove_asset_group=False):
-        objects = list(asset_group.children)
         datablocks = set()
 
-        for obj in objects:
+        for obj in asset_group.children_recursive:
             if obj.type == 'MESH':
                 for material_slot in obj.material_slots:
                     if material_slot.material:
                         datablocks.add(material_slot.material)
                 datablocks.add(obj.data)
             elif obj.type == 'ARMATURE':
-                objects.extend(obj.children)
                 datablocks.add(obj.data)
             elif obj.type == 'CURVE':
                 datablocks.add(obj.data)
             elif obj.type == 'EMPTY':
-                objects.extend(obj.children)
                 datablocks.add(obj)
 
         if remove_asset_group:
