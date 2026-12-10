@@ -18,10 +18,12 @@ from ayon_blender.api.pipeline import (
 from ayon_blender.api.constants import AYON_PROPERTY, AYON_INSTANCES
 from ayon_blender.api.material_assignments import (
     apply_material_overrides,
+    get_material_baseline,
     get_material_layout,
     get_material_overrides,
     get_members_still_in_use,
     get_preserved_material_names,
+    parse_material_baseline,
 )
 
 
@@ -257,7 +259,7 @@ class BlendLoader(plugin.BlenderLoader):
 
         # Record the material layout as it was loaded. On update this tells us
         # which material slots were changed locally by the artist
-        material_baseline = get_material_layout(container.children_recursive)
+        material_baseline = get_material_baseline(container.children_recursive)
 
         data = {
             "schema": "ayon:container-3.0",
@@ -308,7 +310,9 @@ class BlendLoader(plugin.BlenderLoader):
 
         # Find the material slots the artist changed locally, so that they can
         # be restored on the objects of the new version.
-        material_baseline = old_data.get("material_baseline")
+        material_baseline = parse_material_baseline(
+            old_data.get("material_baseline")
+        )
         material_overrides = get_material_overrides(
             current_layout=get_material_layout(
                 asset_group.children_recursive
@@ -345,7 +349,9 @@ class BlendLoader(plugin.BlenderLoader):
         # Record the material layout of the newly loaded version *before*
         # restoring the local overrides, so that the baseline keeps describing
         # the published materials.
-        material_baseline = get_material_layout(asset_group.children_recursive)
+        material_baseline = get_material_baseline(
+            asset_group.children_recursive
+        )
         apply_material_overrides(material_overrides, logger=self.log)
 
         asset_group.matrix_basis = transform

@@ -30,12 +30,18 @@ slots are compared by name prefix instead, which cannot tell a duplicated
 published material apart from a published one. They get a baseline recorded on
 their next update and are handled exactly from then on.
 
-An empty slot is represented by an empty string, because Blender's ID
-properties cannot store `None` values.
+The baseline is stored in the container as a JSON string, see
+:func:`get_material_baseline`. A nested dict keyed by object name cannot be
+used: Blender limits ID property keys to 63 characters while object names can
+be longer since Blender 5.0, and nested ID property groups are left dangling
+when container data is shallow-copied and removed, e.g. while publishing.
+
+An empty slot is represented by an empty string.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -88,6 +94,49 @@ def get_material_layout(
     return layout
 
 
+def get_material_baseline(objects: Iterable[bpy.types.Object]) -> str:
+    """Return the material layout of `objects` to store in the container.
+
+    Arguments:
+        objects (Iterable[bpy.types.Object]): Objects of the container.
+
+    Returns:
+        str: The layout of :func:`get_material_layout` as a JSON string.
+            Read it back with :func:`parse_material_baseline`.
+    """
+    return json.dumps(get_material_layout(objects))
+
+
+def parse_material_baseline(value: Any) -> Optional[Dict[str, list]]:
+    """Return the material layout stored with :func:`get_material_baseline`.
+
+    Arguments:
+        value (Any): The `material_baseline` value of the container data.
+
+    Returns:
+        Optional[Dict[str, list]]: The layout, or `None` when the container
+            has no (valid) baseline, e.g. because it was loaded before
+            baselines were recorded.
+    """
+    if value is None:
+        return None
+
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            log.warning("Ignoring invalid material baseline.")
+            return None
+    elif hasattr(value, "to_dict"):
+        # Nested ID property group, as written by development builds that
+        # stored the layout as a dict
+        value = value.to_dict()
+
+    if not isinstance(value, dict):
+        return None
+    return value
+
+
 def get_material_overrides(
     current_layout: Dict[str, list],
     baseline_layout: Optional[Dict[str, list]] = None,
@@ -99,10 +148,10 @@ def get_material_overrides(
         current_layout (Dict[str, list]): Layout of the objects as they are
             in the current scene, see :func:`get_material_layout`.
         baseline_layout (Optional[Dict[str, list]]): Layout recorded when the
-            container was (last) loaded. When not available, e.g. for
-            containers loaded before this feature existed, the slots are
-            assumed to be local overrides when they don't reference a material
-            that was loaded with the container.
+            container was (last) loaded, see :func:`parse_material_baseline`.
+            When `None`, e.g. for containers loaded before this feature
+            existed, the slots are assumed to be local overrides when they
+            don't reference a material that was loaded with the container.
         container_name (Optional[str]): Name of the container, used as the
             fallback for when no `baseline_layout` is available. Materials
             loaded with the container are prefixed with this name.
@@ -113,21 +162,21 @@ def get_material_overrides(
             the `slot_count` to restore, which is `None` when the artist did
             not change the amount of slots.
     """
-    baseline_layout = baseline_layout or {}
     overrides: Dict[str, dict] = {}
 
-    for obj_name in set(current_layout) | set(baseline_layout):
-        current = current_layout.get(obj_name)
-        baseline = baseline_layout.get(obj_name)
-
-        if baseline is None:
-            # No baseline for this object. Fall back to telling locally
-            # assigned materials apart by their name.
-            slots = _get_legacy_overrides(current or [], container_name)
+    if baseline_layout is None:
+        # No baseline recorded for the container. Fall back to telling
+        # locally assigned materials apart by their name.
+        for obj_name, current in current_layout.items():
+            slots = _get_legacy_overrides(current, container_name)
             if slots:
                 overrides[obj_name] = {"slots": slots, "slot_count": None}
-            continue
+        return overrides
 
+    # Objects that are not in the baseline were added or renamed locally. The
+    # new version does not re-create them, so there is nothing to restore.
+    for obj_name, baseline in baseline_layout.items():
+        current = current_layout.get(obj_name)
         if current is None:
             # Objects without slots are recorded as an empty list, so a
             # missing entry means the object was deleted or renamed locally.
@@ -232,7 +281,7 @@ def get_preserved_material_names(
             :func:`get_material_overrides`.
         baseline_layout (Optional[Dict[str, list]]): Layout of the container
             as it was loaded. Materials assigned by it are considered
-            published. When not available, all override materials are kept.
+            published. When `None`, all override materials are kept.
 
     Returns:
         set: Names of the materials to preserve.
@@ -337,14 +386,7 @@ def _supports_materials(obj: Any) -> bool:
 
 
 def _normalize_slot(slot: dict) -> dict:
-    """Normalize slot data read back from the container metadata.
-
-    Blender's ID properties may return a nested group or a plain dict
-    depending on how the data was written and on the Blender version, so
-    the values are cast to their plain Python types for comparison.
-    """
-    if hasattr(slot, "to_dict"):
-        slot = slot.to_dict()
+    """Normalize slot data read back from the container metadata."""
     return {
         "material": str(slot.get("material") or ""),
         "link": str(slot.get("link") or "DATA"),
