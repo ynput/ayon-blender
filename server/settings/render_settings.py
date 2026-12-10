@@ -106,6 +106,7 @@ class CustomPassesModel(BaseSettingsModel):
 
 class RenderSettingsModel(BaseSettingsModel):
     default_render_image_folder: str = SettingsField(
+        "",
         title="Default Render Image Folder",
         description="Configure staging / work folder for rendered images. Not for final published images.",
     )
@@ -121,6 +122,7 @@ class RenderSettingsModel(BaseSettingsModel):
         enum_resolver=image_format_enum
     )
     multilayer_exr: bool = SettingsField(
+        False,
         title="Multilayer (EXR)",
         description="Does have effect only when EXR format selected.",
     )
@@ -131,6 +133,7 @@ class RenderSettingsModel(BaseSettingsModel):
         enum_resolver=renderers_enum
     )
     compositing: bool = SettingsField(
+        False,
         title="Enable Compositing",
         description=(
             "When enabled AYON will output composite AOV beside regular rgba "
