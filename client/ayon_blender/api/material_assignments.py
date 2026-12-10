@@ -27,8 +27,10 @@ and :func:`get_members_still_in_use`.
 
 Containers loaded before this feature existed have no baseline. For those the
 slots are compared by name prefix instead, which cannot tell a duplicated
-published material apart from a published one. They get a baseline recorded on
-their next update and are handled exactly from then on.
+published material apart from a published one. Containers loaded without a
+namespace have no prefix to compare, so their local assignments are not
+detected. They get a baseline recorded on their next update and are handled
+exactly from then on.
 
 The baseline is stored in the container as a JSON string, see
 :func:`get_material_baseline`. A nested dict keyed by object name cannot be
@@ -141,6 +143,7 @@ def get_material_overrides(
     current_layout: Dict[str, list],
     baseline_layout: Optional[Dict[str, list]] = None,
     container_name: Optional[str] = None,
+    logger: Optional[logging.Logger] = None,
 ) -> Dict[str, dict]:
     """Return the material slot changes that were made locally.
 
@@ -154,7 +157,11 @@ def get_material_overrides(
             don't reference a material that was loaded with the container.
         container_name (Optional[str]): Name of the container, used as the
             fallback for when no `baseline_layout` is available. Materials
-            loaded with the container are prefixed with this name.
+            loaded with the container are prefixed with this name. When the
+            container's objects don't carry the prefix either, no overrides
+            are returned because published and local materials can't be told
+            apart.
+        logger (Optional[logging.Logger]): Logger to report that with.
 
     Returns:
         Dict[str, dict]: Object name mapped to a dict with the `slots` that
@@ -166,7 +173,25 @@ def get_material_overrides(
 
     if baseline_layout is None:
         # No baseline recorded for the container. Fall back to telling
-        # locally assigned materials apart by their name.
+        # locally assigned materials apart by their name prefix. That only
+        # works when the container was loaded with a namespace, e.g. not for
+        # caches loaded with `add_namespace` disabled. Every material would
+        # look local then and mask the published changes on every update.
+        prefix = f"{container_name}:" if container_name else None
+        if not prefix or not any(
+            obj_name.startswith(prefix) for obj_name in current_layout
+        ):
+            if prefix and current_layout:
+                (logger or log).info(
+                    "Local material assignments of '%s' can't be detected "
+                    "because it was loaded without a namespace before "
+                    "material baselines were recorded. Its materials follow "
+                    "the loaded version, local assignments are kept on later "
+                    "updates.",
+                    container_name,
+                )
+            return overrides
+
         for obj_name, current in current_layout.items():
             slots = _get_legacy_overrides(current, container_name)
             if slots:

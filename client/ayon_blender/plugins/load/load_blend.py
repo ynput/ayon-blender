@@ -319,6 +319,7 @@ class BlendLoader(plugin.BlenderLoader):
             ),
             baseline_layout=material_baseline,
             container_name=group_name,
+            logger=self.log,
         )
         # Locally renamed or duplicated materials are still container members,
         # but the new version cannot re-create them, so they must survive the

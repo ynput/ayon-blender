@@ -408,6 +408,7 @@ class CacheModelLoader(plugin.BlenderLoader):
                 ),
                 baseline_layout=material_baseline,
                 container_name=object_name,
+                logger=self.log,
             )
 
             # The USD importer creates new materials, so remove the published
