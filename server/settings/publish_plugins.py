@@ -250,6 +250,11 @@ class PublishPluginsModel(BaseSettingsModel):
         title="Validate No Colons In Name",
         description="Checks for invalid naming format containing `:` within name - mostly when exporting to Unreal Engine.",
     )
+    ValidateUSDNoPackedImages: ValidatePluginModel = SettingsField(
+        default_factory=ValidatePluginModel,
+        title="Validate USD No Packed Images",
+        description="Checks that materials of USD products do not use packed images, which the USD export can't reference.",
+    )
     ValidateRenderCameraIsSet: ValidatePluginModel = SettingsField(
         default_factory=ValidatePluginModel,
         title="Validate Render Camera Is Set",
@@ -392,6 +397,11 @@ DEFAULT_BLENDER_PUBLISH_SETTINGS = {
     },
     "ValidateNoColonsInName": {
         "enabled": False,
+        "optional": True,
+        "active": True
+    },
+    "ValidateUSDNoPackedImages": {
+        "enabled": True,
         "optional": True,
         "active": True
     },
