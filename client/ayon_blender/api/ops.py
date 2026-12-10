@@ -199,8 +199,6 @@ def _process_app_events() -> Optional[float]:
                 QtCore.Qt.Dialog
             )
             GlobalClass.active_dialogs.add(dialog)
-            dialog.finished.connect(
-                lambda _: GlobalClass.active_dialogs.discard(dialog))
             dialog.destroyed.connect(
                 lambda _: GlobalClass.active_dialogs.discard(dialog))
             dialog.raise_()
