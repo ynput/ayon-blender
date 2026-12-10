@@ -22,6 +22,7 @@ from ayon_blender.api.material_assignments import (
     get_material_baseline,
     get_material_layout,
     get_material_overrides,
+    get_published_materials,
     parse_material_baseline,
 )
 
@@ -409,7 +410,17 @@ class CacheModelLoader(plugin.BlenderLoader):
                 container_name=object_name,
             )
 
+            # The USD importer creates new materials, so remove the published
+            # ones of the old version. Otherwise the new materials are
+            # suffixed, e.g. `wood.001`, and overrides that use a published
+            # material would be restored with the old one.
+            published_materials = get_published_materials(
+                asset_group.children_recursive, material_baseline
+            )
+
             self._remove(asset_group)
+            if published_materials:
+                bpy.data.batch_remove(published_materials)
 
             objects = self._process(str(libpath), asset_group, object_name, options)
 

@@ -286,12 +286,7 @@ def get_preserved_material_names(
     Returns:
         set: Names of the materials to preserve.
     """
-    published = {
-        _normalize_slot(slot)["material"]
-        for slots in (baseline_layout or {}).values()
-        for slot in slots
-    }
-    published.discard("")
+    published = _get_published_material_names(baseline_layout)
 
     return {
         slot_data["material"]
@@ -300,6 +295,49 @@ def get_preserved_material_names(
         if slot_data.get("material")
         and slot_data["material"] not in published
     }
+
+
+def get_published_materials(
+    objects: Iterable[bpy.types.Object],
+    baseline_layout: Optional[Dict[str, list]],
+) -> set:
+    """Return the published materials of a container that can be removed.
+
+    Loaders that keep the materials of the old version while importing the
+    new one, like the USD loader, should remove these first. Otherwise the
+    new materials get a suffixed name, e.g. `my_model_01_model:wood.001`,
+    and overrides that use a published material are restored with the old
+    datablock instead of the newly loaded one.
+
+    Only materials that the baseline lists as published are returned, so
+    materials the artist created or duplicated are never removed. Linked
+    materials and materials that are still used outside of the container are
+    skipped as well.
+
+    Arguments:
+        objects (Iterable[bpy.types.Object]): Objects of the container.
+        baseline_layout (Optional[Dict[str, list]]): Layout of the container
+            as it was loaded. Without it nothing is returned, because a
+            duplicated published material can't be told apart from a
+            published one.
+
+    Returns:
+        set: The materials to remove.
+    """
+    if baseline_layout is None:
+        return set()
+
+    published = _get_published_material_names(baseline_layout)
+    materials = {
+        material for material in bpy.data.materials
+        if material.name in published and material.library is None
+    }
+    if not materials:
+        return set()
+
+    objects = set(objects)
+    container = objects | {obj.data for obj in objects if obj.data is not None}
+    return materials - get_members_still_in_use(container | materials)
 
 
 def get_members_still_in_use(members: set) -> set:
@@ -335,6 +373,19 @@ def get_members_still_in_use(members: set) -> set:
         if needed <= preserved:
             return preserved
         preserved.update(needed)
+
+
+def _get_published_material_names(
+    baseline_layout: Optional[Dict[str, list]],
+) -> set:
+    """Return the names of the materials the baseline assigns to a slot."""
+    published = {
+        _normalize_slot(slot)["material"]
+        for slots in (baseline_layout or {}).values()
+        for slot in slots
+    }
+    published.discard("")
+    return published
 
 
 def _apply_slot_override(obj, index, slot_data, obj_name, logger):
