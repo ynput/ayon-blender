@@ -158,6 +158,7 @@ class MainThreadItem:
 class GlobalClass:
     app = None
     main_thread_callbacks = collections.deque()
+    active_dialogs = set()
     is_windows = platform.system().lower() == "windows"
 
 
@@ -180,10 +181,13 @@ def _process_app_events() -> Optional[float]:
             _clc, val, tb = main_thread_item.exception
             msg = str(val)
             detail = "\n".join(traceback.format_exception(_clc, val, tb))
+            parent = QtWidgets.QApplication.activeWindow()
             dialog = QtWidgets.QMessageBox(
                 QtWidgets.QMessageBox.Warning,
                 "Error",
-                msg)
+                msg,
+                parent=parent
+            )
             dialog.setMinimumWidth(500)
             dialog.setDetailedText(detail)
             dialog.setAttribute(QtCore.Qt.WA_DeleteOnClose)
@@ -194,6 +198,11 @@ def _process_app_events() -> Optional[float]:
                 QtCore.Qt.WindowStaysOnTopHint |
                 QtCore.Qt.Dialog
             )
+            GlobalClass.active_dialogs.add(dialog)
+            dialog.finished.connect(
+                lambda _: GlobalClass.active_dialogs.discard(dialog))
+            dialog.destroyed.connect(
+                lambda _: GlobalClass.active_dialogs.discard(dialog))
             dialog.raise_()
             dialog.activateWindow()
             dialog.open()
