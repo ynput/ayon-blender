@@ -14,12 +14,12 @@ from ayon_blender.api.constants import (
 )
 from ayon_blender.api.pipeline import add_to_ayon_container
 from ayon_blender.api.material_assignments import (
-    apply_material_overrides,
+    collect_material_update_data,
     get_material_baseline,
-    get_material_layout,
-    get_material_overrides,
+    get_members_still_in_use,
     get_preserved_material_names,
-    parse_material_baseline,
+    get_published_materials,
+    restore_material_overrides,
 )
 
 
@@ -39,7 +39,7 @@ class FbxModelLoader(plugin.BlenderLoader):
     color = "orange"
 
     def _remove(self, asset_group, remove_asset_group=False,
-                preserve_materials=None):
+                preserve_materials=None, baseline_layout=None):
         """Remove the datablocks that were loaded with the container.
 
         Arguments:
@@ -48,26 +48,48 @@ class FbxModelLoader(plugin.BlenderLoader):
             preserve_materials (Optional[set]): Names of materials that must
                 not be removed because they were assigned locally and need to
                 be restored after the update.
+            baseline_layout (Optional[Dict[str, list]]): Baseline material
+                layout of the container, used to remove published materials
+                that are no longer assigned to container objects.
         """
         datablocks = set()
         preserve_materials = preserve_materials or set()
+        objects = set(asset_group.children_recursive)
 
-        for obj in asset_group.children_recursive:
-            if obj.type == 'MESH':
+        for obj in objects:
+            if obj.type in {"MESH", "CURVE"}:
                 for material_slot in obj.material_slots:
                     material = material_slot.material
-                    if material and material.name not in preserve_materials:
+                    if (
+                        material
+                        and material.library is None
+                        and material.name not in preserve_materials
+                    ):
                         datablocks.add(material)
+            if obj.type in {"MESH", "CURVE", "ARMATURE"} and obj.data:
                 datablocks.add(obj.data)
-            elif obj.type == 'ARMATURE':
-                datablocks.add(obj.data)
-            elif obj.type == 'CURVE':
-                datablocks.add(obj.data)
-            elif obj.type == 'EMPTY':
+            elif obj.type == "EMPTY":
                 datablocks.add(obj)
 
+        if baseline_layout is not None:
+            published_materials = get_published_materials(
+                objects, baseline_layout
+            )
+            datablocks.update(
+                material for material in published_materials
+                if material.name not in preserve_materials
+            )
+
+        container_datablocks = (
+            objects
+            | {obj.data for obj in objects if obj.data is not None}
+            | datablocks
+        )
         if remove_asset_group:
             datablocks.add(asset_group)
+            container_datablocks.add(asset_group)
+
+        datablocks -= get_members_still_in_use(container_datablocks)
         bpy.data.batch_remove(datablocks)
 
     def _process(self, libpath, asset_group, group_name, action):
@@ -283,14 +305,9 @@ class FbxModelLoader(plugin.BlenderLoader):
 
         # Find the material slots the artist changed locally, so that they can
         # be restored on the objects of the new version.
-        material_baseline = parse_material_baseline(
-            metadata.get("material_baseline")
-        )
-        material_overrides = get_material_overrides(
-            current_layout=get_material_layout(
-                asset_group.children_recursive
-            ),
-            baseline_layout=material_baseline,
+        material_baseline, material_overrides = collect_material_update_data(
+            asset_group.children_recursive,
+            metadata.get("material_baseline"),
             container_name=object_name,
             logger=self.log,
         )
@@ -301,17 +318,16 @@ class FbxModelLoader(plugin.BlenderLoader):
                 material_overrides,
                 baseline_layout=material_baseline,
             ),
+            baseline_layout=material_baseline,
         )
 
         self._process(str(libpath), asset_group, object_name, action)
 
-        # Record the material layout of the newly loaded version *before*
-        # restoring the local overrides, so that the baseline keeps describing
-        # the published materials.
-        material_baseline = get_material_baseline(
-            asset_group.children_recursive
+        material_baseline = restore_material_overrides(
+            asset_group.children_recursive,
+            material_overrides,
+            logger=self.log,
         )
-        apply_material_overrides(material_overrides, logger=self.log)
 
         asset_group.matrix_basis = mat
 

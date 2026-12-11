@@ -43,9 +43,10 @@ An empty slot is represented by an empty string.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 import json
 import logging
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any
 
 import bpy
 
@@ -64,24 +65,25 @@ _DEPENDENCY_TYPES = tuple(
     )
     if datablock_type is not None
 )
+_NO_DATA_MUTATION = (None, -1, ())
 
 
 def get_material_layout(
     objects: Iterable[bpy.types.Object],
-) -> Dict[str, list]:
+) -> dict[str, list]:
     """Return the material slot layout of the given objects.
 
     Arguments:
         objects (Iterable[bpy.types.Object]): Objects to get the layout of.
 
     Returns:
-        Dict[str, list]: Object name mapped to its material slots ordered by
+        dict[str, list]: Object name mapped to its material slots ordered by
             slot index. Every slot is a dict with the `material` name (empty
             string for an empty slot) and the `link` type (`DATA` or
             `OBJECT`). Material-capable objects without slots are included as
             empty lists.
     """
-    layout: Dict[str, list] = {}
+    layout: dict[str, list] = {}
     for obj in objects:
         if not _supports_materials(obj):
             continue
@@ -109,14 +111,14 @@ def get_material_baseline(objects: Iterable[bpy.types.Object]) -> str:
     return json.dumps(get_material_layout(objects))
 
 
-def parse_material_baseline(value: Any) -> Optional[Dict[str, list]]:
+def parse_material_baseline(value: Any) -> dict[str, list] | None:
     """Return the material layout stored with :func:`get_material_baseline`.
 
     Arguments:
         value (Any): The `material_baseline` value of the container data.
 
     Returns:
-        Optional[Dict[str, list]]: The layout, or `None` when the container
+        dict[str, list] | None: The layout, or `None` when the container
             has no (valid) baseline, e.g. because it was loaded before
             baselines were recorded.
     """
@@ -140,36 +142,36 @@ def parse_material_baseline(value: Any) -> Optional[Dict[str, list]]:
 
 
 def get_material_overrides(
-    current_layout: Dict[str, list],
-    baseline_layout: Optional[Dict[str, list]] = None,
-    container_name: Optional[str] = None,
-    logger: Optional[logging.Logger] = None,
-) -> Dict[str, dict]:
+    current_layout: dict[str, list],
+    baseline_layout: dict[str, list] | None = None,
+    container_name: str | None = None,
+    logger: logging.Logger | None = None,
+) -> dict[str, dict]:
     """Return the material slot changes that were made locally.
 
     Arguments:
-        current_layout (Dict[str, list]): Layout of the objects as they are
+        current_layout (dict[str, list]): Layout of the objects as they are
             in the current scene, see :func:`get_material_layout`.
-        baseline_layout (Optional[Dict[str, list]]): Layout recorded when the
+        baseline_layout (dict[str, list] | None): Layout recorded when the
             container was (last) loaded, see :func:`parse_material_baseline`.
             When `None`, e.g. for containers loaded before this feature
             existed, the slots are assumed to be local overrides when they
             don't reference a material that was loaded with the container.
-        container_name (Optional[str]): Name of the container, used as the
+        container_name (str | None): Name of the container, used as the
             fallback for when no `baseline_layout` is available. Materials
             loaded with the container are prefixed with this name. When the
             container's objects don't carry the prefix either, no overrides
             are returned because published and local materials can't be told
             apart.
-        logger (Optional[logging.Logger]): Logger to report that with.
+        logger (logging.Logger | None): Logger to report that with.
 
     Returns:
-        Dict[str, dict]: Object name mapped to a dict with the `slots` that
+        dict[str, dict]: Object name mapped to a dict with the `slots` that
             differ from the baseline (slot index mapped to its slot data) and
             the `slot_count` to restore, which is `None` when the artist did
             not change the amount of slots.
     """
-    overrides: Dict[str, dict] = {}
+    overrides: dict[str, dict] = {}
 
     if baseline_layout is None:
         # No baseline recorded for the container. Fall back to telling
@@ -193,7 +195,12 @@ def get_material_overrides(
             return overrides
 
         for obj_name, current in current_layout.items():
-            slots = _get_legacy_overrides(current, container_name)
+            slots = {
+                index: slot
+                for index, slot in enumerate(current)
+                if slot["material"] and not slot["material"].startswith(prefix)
+            }
+
             if slots:
                 overrides[obj_name] = {"slots": slots, "slot_count": None}
         return overrides
@@ -231,10 +238,40 @@ def get_material_overrides(
     return overrides
 
 
+def collect_material_update_data(
+    objects: Iterable[bpy.types.Object],
+    baseline_value: Any,
+    container_name: str | None = None,
+    logger: logging.Logger | None = None,
+) -> tuple[dict[str, list] | None, dict[str, dict]]:
+    """Parse baseline metadata and collect local material slot overrides."""
+    material_baseline = parse_material_baseline(baseline_value)
+    material_overrides = get_material_overrides(
+        current_layout=get_material_layout(objects),
+        baseline_layout=material_baseline,
+        container_name=container_name,
+        logger=logger,
+    )
+    return material_baseline, material_overrides
+
+
+def restore_material_overrides(
+    objects: Iterable[bpy.types.Object],
+    overrides: dict[str, dict],
+    logger: logging.Logger | None = None,
+) -> str:
+    """Record the new published baseline and reapply local overrides."""
+    # Capture the new baseline *before* restoring local overrides so the
+    # baseline keeps describing the published materials.
+    material_baseline = get_material_baseline(objects)
+    apply_material_overrides(overrides, logger=logger)
+    return material_baseline
+
+
 def apply_material_overrides(
-    overrides: Dict[str, dict],
-    logger: Optional[logging.Logger] = None,
-) -> List[str]:
+    overrides: dict[str, dict],
+    logger: logging.Logger | None = None,
+) -> list[str]:
     """Apply material slot overrides to the objects in the current file.
 
     Missing materials are skipped with a warning, so that an override on a
@@ -242,18 +279,24 @@ def apply_material_overrides(
     update.
 
     Arguments:
-        overrides (Dict[str, dict]): Overrides to apply, as returned by
+        overrides (dict[str, dict]): Overrides to apply, as returned by
             :func:`get_material_overrides`.
-        logger (Optional[logging.Logger]): Logger to report problems with.
+        logger (logging.Logger | None): Logger to report problems with.
 
     Returns:
-        List[str]: Names of the objects that could not be found.
+        list[str]: Names of the objects that could not be found.
     """
     if not overrides:
         return []
 
     logger = logger or log
-    missing_objects: List[str] = []
+    missing_objects: list[str] = []
+
+    initial_slot_counts = {}
+    for obj_name in overrides:
+        obj = bpy.data.objects.get(obj_name)
+        if obj is not None and _supports_materials(obj):
+            initial_slot_counts.setdefault(obj.data, len(obj.data.materials))
 
     for obj_name, override in overrides.items():
         slots = override.get("slots") or {}
@@ -276,6 +319,24 @@ def apply_material_overrides(
         if not _supports_materials(obj):
             continue
 
+        initial_count = initial_slot_counts[obj.data]
+        target_sig = _data_override_signature(overrides[obj_name], initial_count)
+        if target_sig == _NO_DATA_MUTATION:
+            return
+        if obj.data.users <= 1:
+            return
+
+        users = [other for other in bpy.data.objects if other.data == obj.data]
+        has_non_object_users = obj.data.users > len(users)
+        has_conflict = has_non_object_users or any(
+            other.name not in overrides
+            or _data_override_signature(overrides[other.name], initial_count)
+            != target_sig
+            for other in users
+        )
+        if has_conflict:
+            obj.data = obj.data.copy()
+
         if slot_count is not None:
             _remove_material_slots_after(obj, slot_count)
 
@@ -290,8 +351,8 @@ def apply_material_overrides(
 
 
 def get_preserved_material_names(
-    overrides: Dict[str, dict],
-    baseline_layout: Optional[Dict[str, list]] = None,
+    overrides: dict[str, dict],
+    baseline_layout: dict[str, list] | None = None,
 ) -> set:
     """Return the names of the materials that must survive the update.
 
@@ -302,9 +363,9 @@ def get_preserved_material_names(
     would only result in the new ones being suffixed with e.g. `.001`.
 
     Arguments:
-        overrides (Dict[str, dict]): Overrides, as returned by
+        overrides (dict[str, dict]): Overrides, as returned by
             :func:`get_material_overrides`.
-        baseline_layout (Optional[Dict[str, list]]): Layout of the container
+        baseline_layout (dict[str, list] | None): Layout of the container
             as it was loaded. Materials assigned by it are considered
             published. When `None`, all override materials are kept.
 
@@ -324,7 +385,7 @@ def get_preserved_material_names(
 
 def get_published_materials(
     objects: Iterable[bpy.types.Object],
-    baseline_layout: Optional[Dict[str, list]],
+    baseline_layout: dict[str, list] | None,
 ) -> set:
     """Return the published materials of a container that can be removed.
 
@@ -341,7 +402,7 @@ def get_published_materials(
 
     Arguments:
         objects (Iterable[bpy.types.Object]): Objects of the container.
-        baseline_layout (Optional[Dict[str, list]]): Layout of the container
+        baseline_layout (dict[str, list] | None): Layout of the container
             as it was loaded. Without it nothing is returned, because a
             duplicated published material can't be told apart from a
             published one.
@@ -401,7 +462,7 @@ def get_members_still_in_use(members: set) -> set:
 
 
 def _get_published_material_names(
-    baseline_layout: Optional[Dict[str, list]],
+    baseline_layout: dict[str, list] | None,
 ) -> set:
     """Return the names of the materials the baseline assigns to a slot."""
     published = {
@@ -455,6 +516,34 @@ def _remove_material_slots_after(obj, count: int):
         materials.pop(index=len(materials) - 1)
 
 
+def _data_override_signature(
+    override: dict, initial_slot_count: int
+) -> tuple:
+    """Return a signature of changes `override` makes to `obj.data`."""
+    slots = override.get("slots") or {}
+    slot_count = override.get("slot_count")
+    effective_remove = (
+        slot_count
+        if slot_count is not None and slot_count < initial_slot_count
+        else None
+    )
+
+    max_added_index = -1
+    data_slots = []
+    for index in sorted(slots, key=int):
+        slot_index = int(index)
+        slot_data = slots[index]
+        material_name = slot_data.get("material") or ""
+        if material_name and bpy.data.materials.get(material_name) is None:
+            continue
+        if slot_index >= initial_slot_count:
+            max_added_index = max(max_added_index, slot_index)
+        if (slot_data.get("link") or "DATA") == "DATA":
+            data_slots.append((slot_index, material_name))
+
+    return (effective_remove, max_added_index, tuple(data_slots))
+
+
 def _supports_materials(obj: Any) -> bool:
     """Return whether the object has material slots to manage."""
     data = getattr(obj, "data", None)
@@ -466,31 +555,4 @@ def _normalize_slot(slot: dict) -> dict:
     return {
         "material": str(slot.get("material") or ""),
         "link": str(slot.get("link") or "DATA"),
-    }
-
-
-def _get_legacy_overrides(
-    slots: list,
-    container_name: Optional[str],
-) -> Dict[int, dict]:
-    """Get overrides for containers that have no recorded baseline.
-
-    Materials that were loaded together with the container are prefixed with
-    the container name, e.g. `my_model_01_model:wood`. Slots referring to
-    anything else were assigned locally by the artist.
-
-    Note:
-        A duplicated published material keeps the prefix, e.g.
-        `my_model_01_model:wood.001`, and is indistinguishable from a
-        published material here. Those containers get a baseline recorded on
-        this update and are handled exactly from then on.
-    """
-    if not container_name:
-        return {}
-
-    prefix = f"{container_name}:"
-    return {
-        index: slot
-        for index, slot in enumerate(slots)
-        if slot["material"] and not slot["material"].startswith(prefix)
     }

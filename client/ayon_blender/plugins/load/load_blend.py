@@ -17,13 +17,11 @@ from ayon_blender.api.pipeline import (
 )
 from ayon_blender.api.constants import AYON_PROPERTY, AYON_INSTANCES
 from ayon_blender.api.material_assignments import (
-    apply_material_overrides,
+    collect_material_update_data,
     get_material_baseline,
-    get_material_layout,
-    get_material_overrides,
     get_members_still_in_use,
     get_preserved_material_names,
-    parse_material_baseline,
+    restore_material_overrides,
 )
 
 
@@ -310,14 +308,9 @@ class BlendLoader(plugin.BlenderLoader):
 
         # Find the material slots the artist changed locally, so that they can
         # be restored on the objects of the new version.
-        material_baseline = parse_material_baseline(
-            old_data.get("material_baseline")
-        )
-        material_overrides = get_material_overrides(
-            current_layout=get_material_layout(
-                asset_group.children_recursive
-            ),
-            baseline_layout=material_baseline,
+        material_baseline, material_overrides = collect_material_update_data(
+            asset_group.children_recursive,
+            old_data.get("material_baseline"),
             container_name=group_name,
             logger=self.log,
         )
@@ -347,13 +340,17 @@ class BlendLoader(plugin.BlenderLoader):
 
         add_to_ayon_container(asset_group)
 
-        # Record the material layout of the newly loaded version *before*
-        # restoring the local overrides, so that the baseline keeps describing
-        # the published materials.
-        material_baseline = get_material_baseline(
-            asset_group.children_recursive
+        material_baseline = restore_material_overrides(
+            asset_group.children_recursive,
+            material_overrides,
+            logger=self.log,
         )
-        apply_material_overrides(material_overrides, logger=self.log)
+
+        member_set = set(members)
+        for obj in asset_group.children_recursive:
+            if obj.data is not None and obj.data not in member_set:
+                members.append(obj.data)
+                member_set.add(obj.data)
 
         asset_group.matrix_basis = transform
         asset_group.parent = parent
