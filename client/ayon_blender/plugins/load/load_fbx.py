@@ -38,13 +38,9 @@ class FbxModelLoader(plugin.BlenderLoader):
                 for material_slot in obj.material_slots:
                     if material_slot.material:
                         datablocks.add(material_slot.material)
+            datablocks.add(obj)
+            if obj.data is not None:
                 datablocks.add(obj.data)
-            elif obj.type == 'ARMATURE':
-                datablocks.add(obj.data)
-            elif obj.type == 'CURVE':
-                datablocks.add(obj.data)
-            elif obj.type == 'EMPTY':
-                datablocks.add(obj)
 
         if remove_asset_group:
             datablocks.add(asset_group)
