@@ -198,10 +198,9 @@ class CacheModelLoader(plugin.BlenderLoader):
         datablocks = set()
 
         for obj in asset_group.children_recursive:
-            if obj.type == 'MESH':
+            datablocks.add(obj)
+            if obj.data is not None:
                 datablocks.add(obj.data)
-            elif obj.type == 'EMPTY':
-                datablocks.add(obj)
 
         if remove_asset_group:
             datablocks.add(asset_group)
