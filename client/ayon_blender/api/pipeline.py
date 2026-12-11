@@ -40,6 +40,21 @@ from ayon_core.lib import (
     filter_profiles
 )
 from ayon_core.settings import get_project_settings
+# TODO: Import directly once 'package.py' requires an ayon-core version
+#   with task in-use notification (ynput/ayon-core#2160). Until then the
+#   addon also works with older ayon-core versions.
+try:
+    from ayon_core.host import ITaskInUseHost
+    from ayon_core.pipeline.workfile.task_usage import (
+        install_task_usage_tracker,
+    )
+    HAS_TASK_IN_USE = True
+except ImportError:
+    class ITaskInUseHost:
+        """Interface is not available in older ayon-core versions."""
+
+    HAS_TASK_IN_USE = False
+
 from ayon_blender import BLENDER_ADDON_ROOT
 
 from . import colorspace
@@ -80,7 +95,9 @@ _is_opening_workfile_template = False
 _build_template_timers: Dict[bool, Callable] = {}
 
 
-class BlenderHost(HostBase, IWorkfileHost, IPublishHost, ILoadHost):
+class BlenderHost(
+    HostBase, IWorkfileHost, IPublishHost, ILoadHost, ITaskInUseHost
+):
     name = "blender"
 
     def get_app_information(self):
@@ -95,6 +112,8 @@ class BlenderHost(HostBase, IWorkfileHost, IPublishHost, ILoadHost):
         """Override install method from HostBase.
         Install Blender host functionality."""
         install()
+        if HAS_TASK_IN_USE and not IS_HEADLESS:
+            install_task_usage_tracker(self)
 
     def get_containers(self) -> Iterator:
         """List containers from active Blender scene."""
