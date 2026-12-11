@@ -66,10 +66,9 @@ class FbxModelLoader(plugin.BlenderLoader):
                         and material.name not in preserve_materials
                     ):
                         datablocks.add(material)
-            if obj.type in {"MESH", "CURVE", "ARMATURE"} and obj.data:
+            datablocks.add(obj)
+            if obj.data is not None:
                 datablocks.add(obj.data)
-            elif obj.type == "EMPTY":
-                datablocks.add(obj)
 
         if baseline_layout is not None:
             published_materials = get_published_materials(
