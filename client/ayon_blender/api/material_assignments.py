@@ -319,23 +319,26 @@ def apply_material_overrides(
         if not _supports_materials(obj):
             continue
 
-        initial_count = initial_slot_counts[obj.data]
-        target_sig = _data_override_signature(overrides[obj_name], initial_count)
-        if target_sig == _NO_DATA_MUTATION:
-            return
-        if obj.data.users <= 1:
-            return
-
-        users = [other for other in bpy.data.objects if other.data == obj.data]
-        has_non_object_users = obj.data.users > len(users)
-        has_conflict = has_non_object_users or any(
-            other.name not in overrides
-            or _data_override_signature(overrides[other.name], initial_count)
-            != target_sig
-            for other in users
-        )
-        if has_conflict:
-            obj.data = obj.data.copy()
+        if obj.data.users > 1:
+            initial_count = initial_slot_counts[obj.data]
+            target_sig = _data_override_signature(
+                overrides[obj_name], initial_count
+            )
+            if target_sig != _NO_DATA_MUTATION:
+                users = [
+                    other for other in bpy.data.objects
+                    if other.data == obj.data
+                ]
+                has_non_object_users = obj.data.users > len(users)
+                has_conflict = has_non_object_users or any(
+                    other.name not in overrides
+                    or _data_override_signature(
+                        overrides[other.name], initial_count
+                    ) != target_sig
+                    for other in users
+                )
+                if has_conflict:
+                    obj.data = obj.data.copy()
 
         if slot_count is not None:
             _remove_material_slots_after(obj, slot_count)
