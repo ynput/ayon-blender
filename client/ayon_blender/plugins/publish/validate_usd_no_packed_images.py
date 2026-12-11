@@ -83,13 +83,20 @@ class ValidateUSDNoPackedImages(
 
             #### How to repair?
 
-            Unpack the images: use the Repair action, or
-            *File > External Data > Unpack Resources*. The Repair action
-            writes them to a `textures` folder next to the workfile.
+            Save the workfile, then unpack the images: use the Repair
+            action, or *File > External Data > Unpack Resources*. The Repair
+            action writes them to a `textures` folder next to the workfile.
         """)
 
     @classmethod
     def repair(cls, instance):
+        if not bpy.data.filepath:
+            cls.log.warning(
+                "Save the workfile first. Repair unpacks the images to a"
+                " 'textures' folder next to the workfile."
+            )
+            return
+
         for obj in cls.get_invalid(instance):
             for image in get_packed_images(obj):
                 image.unpack(method="USE_LOCAL")
