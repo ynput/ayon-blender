@@ -8,10 +8,7 @@ from ayon_core.pipeline.workfile.workfile_template_builder import (
     PlaceholderPlugin,
     PlaceholderItem,
 )
-from ayon_core.tools.workfile_template_build import (
-    WorkfileBuildPlaceholderDialog,
-)
-from ayon_core.tools.workfile_template_build import open_template_ui
+from ayon_core.tools.ipc_utils import IPCHostTools
 
 from .constants import AYON_INSTANCES
 from .pipeline import get_ayon_property
@@ -221,28 +218,29 @@ def build_workfile_template() -> None:
 #     builder.rebuild_template()
 
 
-def open_template(*args, **kwargs):
-    """Open workfile template for Blender."""
+def open_template() -> None:
+    """Ask user to confirm and open workfile template.
+
+    The prompt is shown by the external UI process.
+    """
     builder = BlenderTemplateBuilder(registered_host())
-    main_window = kwargs.get("main_window")
-    open_template_ui(builder, main_window=main_window)
+    IPCHostTools.open_workfile_template(builder)
 
 
-def create_placeholder(*args, **kwargs):
-    """Create Workfile Placeholder for Blender."""
-    host = registered_host()
-    builder = BlenderTemplateBuilder(host)
-    parent = kwargs.get("parent")
-    window = WorkfileBuildPlaceholderDialog(host, builder,
-                                            parent=parent)
-    window.show()
-    return window
+def create_placeholder() -> None:
+    """Show dialog to create Workfile Placeholder in external UI process."""
+    builder = BlenderTemplateBuilder(registered_host())
+    IPCHostTools.show_placeholder_dialog(builder)
 
 
-def update_placeholder(*args, **kwargs):
-    """Update Workfile Placeholder for Blender."""
-    host = registered_host()
-    builder = BlenderTemplateBuilder(host)
+def update_placeholder() -> None:
+    """Show dialog to update selected Workfile Placeholder.
+
+    Raises:
+        ValueError: None or more than one placeholder is selected.
+
+    """
+    builder = BlenderTemplateBuilder(registered_host())
     placeholder_items_by_id = {
         placeholder_item.scene_identifier: placeholder_item
         for placeholder_item in builder.get_placeholders()
@@ -252,17 +250,12 @@ def update_placeholder(*args, **kwargs):
         if node.name in placeholder_items_by_id:
             placeholder_items.append(placeholder_items_by_id[node.name])
 
-    # TODO show UI at least
     if len(placeholder_items) == 0:
-        raise ValueError("No node selected")
+        raise ValueError("No placeholder collection selected")
 
     if len(placeholder_items) > 1:
-        raise ValueError("Too many selected nodes")
+        raise ValueError("Too many placeholder collections selected")
 
-    placeholder_item = placeholder_items[0]
-    parent = kwargs.get("parent")
-    window = WorkfileBuildPlaceholderDialog(host, builder,
-                                            parent=parent)
-    window.set_update_mode(placeholder_item)
-    window.show()
-    return window
+    IPCHostTools.show_placeholder_dialog(
+        builder, update_mode=True, update_item=placeholder_items[0]
+    )
