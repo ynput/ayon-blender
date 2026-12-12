@@ -766,6 +766,25 @@ def get_blender_version():
     return major, minor, subversion
 
 
+def _remove_none_from_lists(value):
+    """Return `value` with `None` removed from its (nested) lists.
+
+    Lists of datablocks, like container members, hold `None` for datablocks
+    that were removed. Blender refuses to assign such lists back to an ID
+    property.
+    """
+    if isinstance(value, dict):
+        return {
+            key: _remove_none_from_lists(item) for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [
+            _remove_none_from_lists(item) for item in value
+            if item is not None
+        ]
+    return value
+
+
 @contextlib.contextmanager
 def strip_container_data(containers):
     """Remove container data during context
@@ -773,16 +792,27 @@ def strip_container_data(containers):
     container_data = {}
     for container in containers:
         node = container["node"]
-        container_data[node] = dict(
-            node.get(AYON_PROPERTY)
+        # Copy the data deeply, because the property is deleted below. A
+        # shallow copy keeps nested groups and arrays referencing the deleted
+        # property, and assigning those back reads freed memory.
+        container_data[node] = _remove_none_from_lists(
+            node.get(AYON_PROPERTY).to_dict()
         )
         del node[AYON_PROPERTY]
     try:
         yield
 
     finally:
-        for key, item in container_data.items():
-            key[AYON_PROPERTY] = item
+        for node, data in container_data.items():
+            # Restore every container, even if one of them fails
+            try:
+                node[AYON_PROPERTY] = data
+            except Exception:
+                log.error(
+                    "Failed to restore the container data of '%s'.",
+                    node.name,
+                    exc_info=True,
+                )
 
 
 @contextlib.contextmanager

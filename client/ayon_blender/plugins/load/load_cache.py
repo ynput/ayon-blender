@@ -17,6 +17,12 @@ from ayon_blender.api.pipeline import (
     add_to_ayon_container,
     get_ayon_container
 )
+from ayon_blender.api.material_assignments import (
+    collect_material_update_data,
+    get_material_baseline,
+    get_published_materials,
+    restore_material_overrides,
+)
 
 
 class ObjectPathMatcher:
@@ -314,6 +320,13 @@ class CacheModelLoader(plugin.BlenderLoader):
         container = get_ayon_container()
         self._link_objects(objects, asset_group, container)
 
+        # Record the material layout as it was loaded. On update this tells us
+        # which material slots were changed locally by the artist, see
+        # https://github.com/ynput/ayon-blender/issues/109
+        material_baseline = get_material_baseline(
+            asset_group.children_recursive
+        )
+
         asset_group[AYON_PROPERTY] = {
             "schema": "ayon:container-3.0",
             "id": AYON_CONTAINER_ID,
@@ -326,7 +339,8 @@ class CacheModelLoader(plugin.BlenderLoader):
             "libpath": libpath,
             "asset_name": asset_name,
             "objectName": group_name,
-            "options": options or {}
+            "options": options or {},
+            "material_baseline": material_baseline,
         }
 
         self[:] = objects
@@ -379,12 +393,40 @@ class CacheModelLoader(plugin.BlenderLoader):
             # Special behavior for USD files
             options = container.get("options", {})
             mat = asset_group.matrix_basis.copy()
+
+            # Find the material slots the artist changed locally, so that they
+            # can be restored on the objects of the new version.
+            material_baseline, material_overrides = (
+                collect_material_update_data(
+                    asset_group.children_recursive,
+                    metadata.get("material_baseline"),
+                    container_name=object_name,
+                    logger=self.log,
+                )
+            )
+
+            # The USD importer creates new materials, so remove the published
+            # ones of the old version. Otherwise the new materials are
+            # suffixed, e.g. `wood.001`, and overrides that use a published
+            # material would be restored with the old one.
+            published_materials = get_published_materials(
+                asset_group.children_recursive, material_baseline
+            )
+
             self._remove(asset_group)
+            if published_materials:
+                bpy.data.batch_remove(published_materials)
 
             objects = self._process(str(libpath), asset_group, object_name, options)
 
             container = get_ayon_container()
             self._link_objects(objects, asset_group, container)
+
+            metadata["material_baseline"] = restore_material_overrides(
+                asset_group.children_recursive,
+                material_overrides,
+                logger=self.log,
+            )
 
             asset_group.matrix_basis = mat
         else:

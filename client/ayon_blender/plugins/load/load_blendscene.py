@@ -174,7 +174,9 @@ class BlendSceneLoader(plugin.BlenderLoader):
             if member_parents:
                 collection_parents[member.name] = list(member_parents)
 
-        old_data = dict(asset_group.get(AYON_PROPERTY))
+        # Copy deeply, a shallow copy keeps nested groups referencing the
+        # property that is removed together with the container below.
+        old_data = asset_group.get(AYON_PROPERTY).to_dict()
 
         self.exec_remove(container)
 

@@ -13,6 +13,14 @@ from ayon_blender.api.constants import (
     VALID_EXTENSIONS,
 )
 from ayon_blender.api.pipeline import add_to_ayon_container
+from ayon_blender.api.material_assignments import (
+    collect_material_update_data,
+    get_material_baseline,
+    get_members_still_in_use,
+    get_preserved_material_names,
+    get_published_materials,
+    restore_material_overrides,
+)
 
 
 class FbxModelLoader(plugin.BlenderLoader):
@@ -30,20 +38,57 @@ class FbxModelLoader(plugin.BlenderLoader):
     icon = "code-fork"
     color = "orange"
 
-    def _remove(self, asset_group, remove_asset_group=False):
-        datablocks = set()
+    def _remove(self, asset_group, remove_asset_group=False,
+                preserve_materials=None, baseline_layout=None):
+        """Remove the datablocks that were loaded with the container.
 
-        for obj in asset_group.children_recursive:
-            if obj.type == 'MESH':
+        Arguments:
+            asset_group (bpy.types.Object): Container to remove the content of.
+            remove_asset_group (bool): Whether to also remove the container.
+            preserve_materials (Optional[set]): Names of materials that must
+                not be removed because they were assigned locally and need to
+                be restored after the update.
+            baseline_layout (Optional[Dict[str, list]]): Baseline material
+                layout of the container, used to remove published materials
+                that are no longer assigned to container objects.
+        """
+        datablocks = set()
+        preserve_materials = preserve_materials or set()
+        objects = set(asset_group.children_recursive)
+
+        for obj in objects:
+            if obj.type in {"MESH", "CURVE"}:
                 for material_slot in obj.material_slots:
-                    if material_slot.material:
-                        datablocks.add(material_slot.material)
+                    material = material_slot.material
+                    if (
+                        material
+                        and material.library is None
+                        and material.name not in preserve_materials
+                    ):
+                        datablocks.add(material)
             datablocks.add(obj)
             if obj.data is not None:
                 datablocks.add(obj.data)
 
+        if baseline_layout is not None:
+            published_materials = get_published_materials(
+                objects, baseline_layout
+            )
+            datablocks.update(
+                material for material in published_materials
+                if material.name not in preserve_materials
+            )
+
+        container_datablocks = (
+            objects
+            | {obj.data for obj in objects if obj.data is not None}
+            | datablocks
+        )
         if remove_asset_group:
             datablocks.add(asset_group)
+            container_datablocks.add(asset_group)
+
+        datablocks -= get_members_still_in_use(container_datablocks)
         bpy.data.batch_remove(datablocks)
 
     def _process(self, libpath, asset_group, group_name, action):
@@ -166,6 +211,12 @@ class FbxModelLoader(plugin.BlenderLoader):
 
         bpy.context.scene.collection.objects.link(asset_group)
 
+        # Record the material layout as it was loaded. On update this tells us
+        # which material slots were changed locally by the artist
+        material_baseline = get_material_baseline(
+            asset_group.children_recursive
+        )
+
         asset_group[AYON_PROPERTY] = {
             "schema": "ayon:container-3.0",
             "id": AYON_CONTAINER_ID,
@@ -177,6 +228,7 @@ class FbxModelLoader(plugin.BlenderLoader):
             "asset_name": asset_name,
             "objectName": group_name,
             "project_name": context["project"]["name"],
+            "material_baseline": material_baseline,
         }
 
         self[:] = objects
@@ -249,15 +301,39 @@ class FbxModelLoader(plugin.BlenderLoader):
                 action = armature.animation_data.action
 
         mat = asset_group.matrix_basis.copy()
-        self._remove(asset_group)
+
+        # Find the material slots the artist changed locally, so that they can
+        # be restored on the objects of the new version.
+        material_baseline, material_overrides = collect_material_update_data(
+            asset_group.children_recursive,
+            metadata.get("material_baseline"),
+            container_name=object_name,
+            logger=self.log,
+        )
+
+        self._remove(
+            asset_group,
+            preserve_materials=get_preserved_material_names(
+                material_overrides,
+                baseline_layout=material_baseline,
+            ),
+            baseline_layout=material_baseline,
+        )
 
         self._process(str(libpath), asset_group, object_name, action)
+
+        material_baseline = restore_material_overrides(
+            asset_group.children_recursive,
+            material_overrides,
+            logger=self.log,
+        )
 
         asset_group.matrix_basis = mat
 
         metadata["libpath"] = str(libpath)
         metadata["representation"] = repre_entity["id"]
         metadata["project_name"] = context["project"]["name"]
+        metadata["material_baseline"] = material_baseline
 
     def exec_remove(self, container: Dict) -> bool:
         """Remove an existing container from a Blender scene.
