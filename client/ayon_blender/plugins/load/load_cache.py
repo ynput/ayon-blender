@@ -195,15 +195,12 @@ class CacheModelLoader(plugin.BlenderLoader):
         return libpath
 
     def _remove(self, asset_group, remove_asset_group=False):
-        objects = list(asset_group.children)
         datablocks = set()
 
-        for obj in objects:
-            if obj.type == 'MESH':
+        for obj in asset_group.children_recursive:
+            datablocks.add(obj)
+            if obj.data is not None:
                 datablocks.add(obj.data)
-            elif obj.type == 'EMPTY':
-                objects.extend(obj.children)
-                datablocks.add(obj)
 
         if remove_asset_group:
             datablocks.add(asset_group)
