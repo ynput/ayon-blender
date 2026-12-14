@@ -22,8 +22,8 @@ def validate_json_dict(value):
 
 class ValidatePluginModel(BaseSettingsModel):
     enabled: bool = SettingsField(True)
-    optional: bool = SettingsField(title="Optional")
-    active: bool = SettingsField(title="Active")
+    optional: bool = SettingsField(False, title="Optional")
+    active: bool = SettingsField(False, title="Active")
 
 
 def evaluation_mode_enum():
@@ -104,6 +104,7 @@ class ExtractUSDModel(BaseSettingsModel):
         description="Whether to use USD instancing for duplicated objects or not."
     )
     overrides: list[str] = SettingsField(
+        default_factory=list,
         enum_resolver=extract_model_usd_overrides_enum,
         title="Exposed Overrides",
         description=(
@@ -137,22 +138,22 @@ class AlembicEvaluationModeModel(BaseSettingsModel):
 
 
 class ValidateFileSavedModel(BaseSettingsModel):
-    enabled: bool = SettingsField(title="ValidateFileSaved")
-    optional: bool = SettingsField(title="Optional")
-    active: bool = SettingsField(title="Active")
+    enabled: bool = SettingsField(False, title="ValidateFileSaved")
+    optional: bool = SettingsField(False, title="Optional")
+    active: bool = SettingsField(False, title="Active")
 
 
 class ExtractBlendActionModel(BaseSettingsModel):
     enabled: bool = SettingsField(True)
-    optional: bool = SettingsField(title="Optional")
-    active: bool = SettingsField(title="Active")
+    optional: bool = SettingsField(False, title="Optional")
+    active: bool = SettingsField(False, title="Active")
     compress: bool = SettingsField(True, title="Compress")
 
 
 class ExtractBlendModel(BaseSettingsModel):
     enabled: bool = SettingsField(True)
-    optional: bool = SettingsField(title="Optional")
-    active: bool = SettingsField(title="Active")
+    optional: bool = SettingsField(False, title="Optional")
+    active: bool = SettingsField(False, title="Active")
     families: list[str] = SettingsField(
         default_factory=list,
         title="Families"
@@ -173,15 +174,15 @@ class ExtractBlendModel(BaseSettingsModel):
 
 class ExtractBlendAnimationModel(BaseSettingsModel):
     enabled: bool = SettingsField(True)
-    optional: bool = SettingsField(title="Optional")
-    active: bool = SettingsField(title="Active")
+    optional: bool = SettingsField(False, title="Optional")
+    active: bool = SettingsField(False, title="Active")
     compress: bool = SettingsField(False, title="Compress")
 
 
 class ExtractPlayblastModel(BaseSettingsModel):
     enabled: bool = SettingsField(True)
-    optional: bool = SettingsField(title="Optional")
-    active: bool = SettingsField(title="Active")
+    optional: bool = SettingsField(False, title="Optional")
+    active: bool = SettingsField(False, title="Active")
     presets: str = SettingsField("", title="Presets", widget="textarea")
     compress: bool = SettingsField(False, title="Compress")
     background_images: bool = SettingsField(
@@ -248,6 +249,11 @@ class PublishPluginsModel(BaseSettingsModel):
         default_factory=ValidatePluginModel,
         title="Validate No Colons In Name",
         description="Checks for invalid naming format containing `:` within name - mostly when exporting to Unreal Engine.",
+    )
+    ValidateUSDNoPackedImages: ValidatePluginModel = SettingsField(
+        default_factory=ValidatePluginModel,
+        title="Validate USD No Packed Images",
+        description="Checks that materials of USD products do not use packed images, which the USD export can't reference.",
     )
     ValidateRenderCameraIsSet: ValidatePluginModel = SettingsField(
         default_factory=ValidatePluginModel,
@@ -391,6 +397,11 @@ DEFAULT_BLENDER_PUBLISH_SETTINGS = {
     },
     "ValidateNoColonsInName": {
         "enabled": False,
+        "optional": True,
+        "active": True
+    },
+    "ValidateUSDNoPackedImages": {
+        "enabled": True,
         "optional": True,
         "active": True
     },
