@@ -48,11 +48,15 @@ class BlendLookLoader(plugin.BlenderLoadPlugin):
                 return library
         return None
 
-    def _is_containerized(self, library: bpy.types.Library) -> bool:
-        """Check if there is an existing container for the given library."""
+    def _get_library_container(
+        self, library: bpy.types.Library, exclude: ContainerItem
+    ) -> Optional[ContainerItem]:
+        """Get another container of this plugin with the given library."""
         for container in self.load_context.get_containers().values():
-            if container.load_plugin_identifier != self.identifier:
-                # Only consider containers of this particular loader
+            if (
+                container.load_plugin_identifier != self.identifier
+                or container.id == exclude.id
+            ):
                 continue
             # Read the library from the scene, updates of this operation
             #   may have changed it
@@ -62,8 +66,8 @@ class BlendLookLoader(plugin.BlenderLoadPlugin):
                 # Removed in this operation
                 continue
             if metadata and metadata.get("library") == library:
-                return True
-        return False
+                return container
+        return None
 
     def load(self, item: LoadItem) -> list[ContainerItem]:
         context = item.context
@@ -111,12 +115,16 @@ class BlendLookLoader(plugin.BlenderLoadPlugin):
 
     def update(
         self, container: ContainerItem, context: RepresentationContext
-    ) -> None:
+    ) -> Optional[list[ContainerItem]]:
         """Update the loaded material datalock.
 
         Args:
             container (ContainerItem): The container to update.
             context (RepresentationContext): The context of the update.
+
+        Returns:
+            Optional[list[ContainerItem]]: The container the updated one
+                merged into, None when it was updated in place.
         """
         collection = container["node"]
         library = container["library"]
@@ -137,7 +145,10 @@ class BlendLookLoader(plugin.BlenderLoadPlugin):
 
         new_metadata: dict[str, Any] = {}
         if existing_library and not is_same_library:
-            if self._is_containerized(existing_library):
+            existing_container = self._get_library_container(
+                existing_library, container
+            )
+            if existing_container is not None:
                 # This library has now merged into the existing library
                 # and with that all its users have been remapped.
                 # Essentially containers would have merged.
@@ -146,7 +157,7 @@ class BlendLookLoader(plugin.BlenderLoadPlugin):
                     " Merging container with existing containerized library."
                 )
                 self.remove(container)
-                return
+                return [existing_container]
             else:
                 # Update current container to point to the
                 # existing library

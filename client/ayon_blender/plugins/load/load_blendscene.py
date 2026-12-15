@@ -123,9 +123,10 @@ class BlendSceneLoader(plugin.BlenderLoadPlugin):
 
     def update(
         self, container: ContainerItem, context: RepresentationContext
-    ) -> None:
-        """
-        Update the loaded asset.
+    ) -> list[ContainerItem]:
+        """Update the loaded asset.
+
+        The asset group is loaded again, so the container is replaced.
         """
         group_name = container["objectName"]
         asset_group = bpy.data.collections.get(group_name)
@@ -194,6 +195,7 @@ class BlendSceneLoader(plugin.BlenderLoadPlugin):
         imprint(asset_group, new_data)
         if bpy.context.scene.collection not in loaded_collections:
             bpy.context.scene.collection.children.unlink(asset_group)
+        return [self.container_from_node(asset_group)]
 
     def remove_batch(
         self, containers: list[ContainerItem]

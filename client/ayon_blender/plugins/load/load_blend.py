@@ -250,9 +250,10 @@ class BlendLoader(plugin.BlenderLoadPlugin):
 
     def update(
         self, container: ContainerItem, context: RepresentationContext
-    ) -> None:
-        """
-        Update the loaded asset.
+    ) -> list[ContainerItem]:
+        """Update the loaded asset.
+
+        The asset group is loaded again, so the container is replaced.
         """
         group_name = container["objectName"]
         asset_group = bpy.data.objects.get(group_name)
@@ -331,6 +332,8 @@ class BlendLoader(plugin.BlenderLoadPlugin):
             )
             parent_container[AYON_PROPERTY]["members"] = (
                 parent_members + members)
+
+        return [self.container_from_node(asset_group)]
 
     def remove_batch(
         self, containers: list[ContainerItem]
