@@ -14,6 +14,7 @@ from ayon_core.pipeline.load import (
     RepresentationContext,
 )
 from ayon_blender.api import plugin, lib
+from ayon_blender.api.pipeline import parse_shader_node_container
 
 
 class LoadImageShaderEditor(plugin.BlenderLoadPlugin):
@@ -131,7 +132,9 @@ class LoadImageShaderEditor(plugin.BlenderLoadPlugin):
         }
         lib.imprint(image_texture_node, data)
 
-        return [self.container_from_node(image_texture_node)]
+        return [self.load_context.container_from_host_record(
+            parse_shader_node_container(current_material, image_texture_node)
+        )]
 
     def _get_material(
         self,
