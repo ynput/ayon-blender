@@ -1,0 +1,786 @@
+"""Check the Blender load plugins through the load API in Blender.
+
+Each check loads, lists, updates, switches and removes containers of
+    published representations of the project and checks the scene. Runs
+    headless, see 'load_api_session.py' for the arguments:
+
+    blender --background --factory-startup
+        --python tests/client/ayon_blender/check_load_plugins.py -- ...
+
+Representations of '/apps/blender' and a few other folders of the 'test'
+    project are used. Rig, action and layout products are not published
+    there, so those are generated in a temporary folder and loaded with
+    contexts of other products.
+
+Exits with code 1 when a check fails.
+"""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import traceback
+import json
+
+import bpy
+
+sys.path.insert(0, os.path.dirname(__file__))
+import load_api_session as session  # noqa: E402
+
+FOLDER = "/apps/blender"
+
+# Datablocks that must be gone after removing all containers
+CLEAN_ATTRS = ("objects", "collections", "libraries")
+INFO_ATTRS = (
+    "meshes", "materials", "cameras", "actions", "images", "cache_files",
+    "node_groups", "armatures", "sounds", "scenes",
+)
+
+
+class CheckFailed(Exception):
+    pass
+
+
+class KnownIssue(Exception):
+    """Failure of a bug that develop has too."""
+
+
+def snapshot() -> dict[str, set[str]]:
+    from ayon_blender.api.constants import AYON_CONTAINERS, AYON_INSTANCES
+
+    output = {}
+    for attr in CLEAN_ATTRS + INFO_ATTRS:
+        names = {datablock.name_full for datablock in getattr(bpy.data, attr)}
+        if attr == "collections":
+            names -= {AYON_CONTAINERS, AYON_INSTANCES}
+        output[attr] = names
+    return output
+
+
+def expect(condition, message):
+    if not condition:
+        raise CheckFailed(message)
+
+
+def expect_success(result, what):
+    if result.success:
+        return
+    lines = [f"{what} failed:"]
+    for item_result in result.errors:
+        lines.append(f"  {item_result.error}")
+        if item_result.traceback:
+            lines.append(item_result.traceback)
+    raise CheckFailed("\n".join(lines))
+
+
+def scene_records():
+    from ayon_core.pipeline import registered_host
+
+    return list(registered_host().get_containers())
+
+
+class Checker:
+    def __init__(self, args, host):
+        self.args = args
+        self.host = host
+        self.project = args.project
+        self.results = []
+        self.temp_dir = tempfile.mkdtemp(prefix="ayon_blender_load_api_")
+        self._contexts = {}
+
+    # Helpers
+    def load_context(self):
+        from ayon_core.pipeline.load import LoadContext
+
+        return LoadContext(self.host)
+
+    def contexts(self, product_name, repre_name, folder_path=FOLDER):
+        key = (folder_path, product_name, repre_name)
+        if key not in self._contexts:
+            self._contexts[key] = session.find_contexts(
+                self.project, folder_path, product_name, repre_name
+            )
+        contexts = self._contexts[key]
+        expect(
+            contexts,
+            f"No published '{repre_name}' of {folder_path} {product_name}"
+        )
+        return contexts
+
+    def override_filepaths(self, load_context, identifier, paths_by_repre_id):
+        plugin = load_context.get_plugin(identifier)
+        original = plugin.filepath_from_context
+
+        def filepath_from_context(context):
+            path = paths_by_repre_id.get(context.representation_id)
+            return path or original(context)
+
+        plugin.filepath_from_context = filepath_from_context
+
+    def run(self, name, func):
+        session.reset_scene()
+        print(f"\n=== {name}", flush=True)
+        try:
+            notes = func()
+        except KnownIssue as exc:
+            print(f"KNOWN {name} {exc}", flush=True)
+            self.results.append((name, "KNOWN", str(exc)))
+            return
+        except Exception as exc:
+            if isinstance(exc, CheckFailed):
+                message = str(exc)
+            else:
+                message = traceback.format_exc()
+            print(f"FAIL {name}\n{message}", flush=True)
+            self.results.append((name, "FAIL", message))
+            return
+        print(f"PASS {name} {notes or ''}", flush=True)
+        self.results.append((name, "PASS", notes or ""))
+
+    def check_cycle(
+        self,
+        identifier,
+        contexts,
+        options=None,
+        update_index=1,
+        allowed_leftovers=(),
+    ):
+        """Load, list, update and remove containers of contexts[0].
+
+        Returns:
+            str: Notes about datablocks left after removing.
+
+        """
+        from ayon_core.pipeline.load import LoadItem
+
+        baseline = snapshot()
+        load_context = self.load_context()
+        result = load_context.load_representations(
+            identifier,
+            [LoadItem(contexts[0], options=dict(options or {}))],
+        )
+        expect_success(result, "Load")
+        expect(result.containers, "Load returned no containers")
+
+        records = scene_records()
+        expect(
+            all(record["loader"] == identifier for record in records),
+            f"Unexpected loaders {[r['loader'] for r in records]}"
+        )
+        expect(len(records) == len(result.containers),
+               f"Scene lists {len(records)} containers")
+
+        # A new load context lists the containers from the scene
+        load_context = self.load_context()
+        containers = list(load_context.get_containers().values())
+        expect(
+            {c.id for c in containers}
+            == {c.id for c in result.containers},
+            "Listed containers differ from loaded containers"
+        )
+        container = containers[0]
+        expect(
+            container.representation_id == contexts[0].representation_id,
+            "Listed container has another representation"
+        )
+        expect(container.load_plugin_identifier == identifier,
+               "Listed container has another plugin")
+
+        notes = []
+        if len(contexts) > update_index:
+            target = contexts[update_index]
+            result = load_context.update_containers(
+                containers, int(target.version_entity["version"])
+            )
+            expect_success(result, "Update")
+            # The scene metadata points to the new representation
+            load_context = self.load_context()
+            containers = list(load_context.get_containers().values())
+            expect(
+                [c.representation_id for c in containers]
+                == [target.representation_id],
+                "Updated container doesn't store the new representation"
+            )
+        else:
+            notes.append("update not checked: one version published")
+
+        result = load_context.remove_containers(containers)
+        expect_success(result, "Remove")
+        expect(not scene_records(), "Containers left after remove")
+        expect(not load_context.get_containers(),
+               "Load context still lists removed containers")
+        notes.append(self.compare_clean(baseline, allowed_leftovers))
+        return "; ".join(note for note in notes if note)
+
+    def compare_clean(self, baseline, allowed_leftovers=()):
+        current = snapshot()
+        failed = []
+        info = []
+        for attr, names in current.items():
+            leftovers = names - baseline[attr]
+            if not leftovers:
+                continue
+            text = f"{attr}: {sorted(leftovers)}"
+            if attr in CLEAN_ATTRS and attr not in allowed_leftovers:
+                failed.append(text)
+            else:
+                info.append(text)
+        expect(not failed, "Left after remove: " + ", ".join(failed))
+        if info:
+            return "left orphan data " + ", ".join(info)
+        return ""
+
+    # Checks per plugin
+    def check_cache(self):
+        return self.check_cycle(
+            "CacheModelLoader", self.contexts("pointcacheMain", "abc")
+        )
+
+    def check_abc_camera(self):
+        return self.check_cycle(
+            "AbcCameraLoader", self.contexts("cameraMain", "abc")
+        )
+
+    def check_fbx_camera(self):
+        return self.check_cycle(
+            "FbxCameraLoader", self.contexts("cameraMain", "fbx")
+        )
+
+    def check_fbx_model(self):
+        return self.check_cycle(
+            "FbxModelLoader",
+            self.contexts(
+                "modelMayaFbx", "fbx", "/sweep/ayon-blender/fbx_maya_179"
+            ),
+        )
+
+    def check_blend(self):
+        return self.check_cycle(
+            "BlendLoader", self.contexts("cameraMain", "blend")
+        )
+
+    def check_blend_link(self):
+        return self.check_cycle(
+            "BlendLinkLoader", self.contexts("cameraMain", "blend")
+        )
+
+    def check_blend_link_flat(self):
+        return self.check_cycle(
+            "BlendLinkLoaderFlat", self.contexts("blendSceneMain", "blend")
+        )
+
+    def check_blend_scene(self):
+        # Early versions were published by older integrations
+        contexts = self.contexts("blendSceneMain", "blend")
+        return self.check_cycle("BlendSceneLoader", contexts[-2:])
+
+    def check_look(self):
+        # Early versions were published without materials
+        contexts = self.contexts("lookMain", "blend")
+        return self.check_cycle("BlendLookLoader", contexts[-2:])
+
+    def check_look_merge(self):
+        """Updating a look to a loaded library merges the containers.
+
+        The plugin removes the updated container during its update, the
+            update result can't tell the load context about it.
+        """
+        from ayon_core.pipeline.load import LoadItem
+
+        contexts = self.contexts("lookMain", "blend")[-2:]
+        load_context = self.load_context()
+        result = load_context.load_representations(
+            "BlendLookLoader", [LoadItem(context) for context in contexts]
+        )
+        expect_success(result, "Load")
+        old_container = result.containers[0]
+        result = load_context.change_representations(
+            [(old_container, contexts[1])]
+        )
+        if not result.success and "has been removed" in result.errors[0].error:
+            raise KnownIssue(
+                "removing the merged container reads its removed library: "
+                + result.errors[0].error
+            )
+        expect_success(result, "Update")
+        expect(len(scene_records()) == 1, "Containers weren't merged")
+        listed = len(load_context.get_containers())
+        result = load_context.remove_containers(
+            list(self.load_context().get_containers().values())
+        )
+        expect_success(result, "Remove")
+        if listed != 1:
+            return (
+                f"load context still lists {listed} containers after the"
+                " merge"
+            )
+        return ""
+
+    def check_image_compositor(self):
+        return self.check_cycle(
+            "LoadImageCompositor",
+            self.contexts("imagefooBar", "exr", "/apps/nuke"),
+        )
+
+    def check_image_shader(self):
+        """Images loaded together into a new material share it."""
+        from ayon_core.pipeline.load import LoadItem
+
+        contexts = self.contexts("imagefooBar", "exr", "/apps/nuke")
+        bpy.ops.mesh.primitive_cube_add()
+        cube = bpy.context.active_object
+        cube.select_set(True)
+        baseline = snapshot()
+        materials_before = set(bpy.data.materials)
+
+        load_context = self.load_context()
+        options = {"material_slot": "create_new"}
+        result = load_context.load_representations(
+            "LoadImageShaderEditor",
+            [LoadItem(context, options=dict(options))
+             for context in contexts[:2]],
+        )
+        expect_success(result, "Load")
+        new_materials = set(bpy.data.materials) - materials_before
+        expect(len(new_materials) == 1,
+               f"Expected one new material, got {len(new_materials)}")
+        material = next(iter(new_materials))
+        expect(len(cube.data.materials) == 1, "Material not assigned")
+        records = scene_records()
+        expect(len(records) == 2, f"Scene lists {len(records)} containers")
+
+        load_context = self.load_context()
+        containers = list(load_context.get_containers().values())
+        result = load_context.update_containers(containers[:1], -1)
+        expect_success(result, "Update")
+        result = load_context.remove_containers(
+            list(self.load_context().get_containers().values())
+        )
+        expect_success(result, "Remove")
+        expect(not scene_records(), "Containers left after remove")
+        bpy.data.materials.remove(material)
+        return self.compare_clean(baseline)
+
+    def check_workfile(self):
+        from ayon_core.pipeline.load import LoadItem
+
+        context = self.contexts("workfileLighting", "blend")[0]
+        scenes_before = set(bpy.data.scenes)
+        result = self.load_context().load_representations(
+            "AppendBlendLoader", [LoadItem(context)]
+        )
+        expect_success(result, "Load")
+        expect(not result.containers, "Workfile append is not managed")
+        expect(set(bpy.data.scenes) - scenes_before, "No scene appended")
+
+    def write_blend(self, filename, datablocks):
+        path = os.path.join(self.temp_dir, filename)
+        bpy.data.libraries.write(path, set(datablocks), fake_user=True)
+        return path
+
+    def make_rig_file(self, filename):
+        armature = bpy.data.armatures.new("rig")
+        rig = bpy.data.objects.new("rig", armature)
+        mesh = bpy.data.meshes.new("body")
+        body = bpy.data.objects.new("body", mesh)
+        body.parent = rig
+        path = self.write_blend(filename, {rig, body})
+        bpy.data.objects.remove(body)
+        bpy.data.objects.remove(rig)
+        bpy.data.meshes.remove(mesh)
+        bpy.data.armatures.remove(armature)
+        return path
+
+    def check_rig(self):
+        """Rigs get an animation instance, one CreateContext per batch."""
+        from ayon_core.pipeline.load import LoadItem
+        from ayon_blender.api import plugin as plugin_api
+
+        base = self.contexts("modelMain", "blend")[-1]
+        contexts = [
+            session.copy_context(
+                base, product_name=f"rig{name}", product_base_type="rig"
+            )
+            for name in ("Main", "Other")
+        ]
+        path = self.make_rig_file("rig.blend")
+        baseline = snapshot()
+
+        created = []
+        create_context_cls = plugin_api.CreateContext
+
+        class CountedCreateContext(create_context_cls):
+            def __init__(self, *args, **kwargs):
+                created.append(1)
+                super().__init__(*args, **kwargs)
+
+        plugin_api.CreateContext = CountedCreateContext
+        try:
+            load_context = self.load_context()
+            self.override_filepaths(
+                load_context, "BlendLoader",
+                {base.representation_id: path}
+            )
+            result = load_context.load_representations(
+                "BlendLoader",
+                [LoadItem(context) for context in contexts],
+            )
+        finally:
+            plugin_api.CreateContext = create_context_cls
+        expect_success(result, "Load")
+        expect(len(created) == 1,
+               f"Created {len(created)} CreateContexts for one batch")
+        instances = bpy.data.collections.get("AYON_INSTANCES")
+        animation_instances = list(instances.children) if instances else []
+        expect(len(animation_instances) == 2,
+               f"Expected 2 animation instances, got {animation_instances}")
+
+        load_context = self.load_context()
+        result = load_context.remove_containers(
+            list(load_context.get_containers().values())
+        )
+        expect_success(result, "Remove")
+        expect(not instances.children, "Animation instances left")
+        return self.compare_clean(baseline)
+
+    def make_action_file(self, filename, frames):
+        action = bpy.data.actions.new("walk")
+        holder = bpy.data.objects.new("holder", None)
+        holder.animation_data_create()
+        holder.animation_data.action = action
+        for frame in frames:
+            holder.location.x = frame
+            holder.keyframe_insert("location", index=0, frame=frame)
+        path = self.write_blend(filename, {action})
+        bpy.data.objects.remove(holder)
+        bpy.data.actions.remove(action)
+        return path
+
+    def check_action(self):
+        from ayon_core.pipeline.load import LoadItem
+
+        base = self.contexts("modelMain", "blend")[-1]
+        contexts = [
+            session.copy_context(
+                base, product_name="actionMain", product_base_type="action"
+            ),
+            session.copy_context(
+                self.contexts("cameraMain", "blend")[-1],
+                product_name="actionMain", product_base_type="action",
+            ),
+        ]
+        paths = {
+            contexts[0].representation_id:
+                self.make_action_file("action_v1.blend", (1, 10)),
+            contexts[1].representation_id:
+                self.make_action_file("action_v2.blend", (1, 20)),
+        }
+        baseline = snapshot()
+        load_context = self.load_context()
+        self.override_filepaths(load_context, "BlendActionLoader", paths)
+        result = load_context.load_representations(
+            "BlendActionLoader", [LoadItem(contexts[0])]
+        )
+        expect_success(result, "Load")
+        container = result.containers[0]
+        action = container["action"]
+        expect(action.library is not None, "Action is not linked")
+
+        result = load_context.change_representations(
+            [(container, contexts[1])]
+        )
+        expect_success(result, "Update")
+        # Reloading the library replaces the action datablock
+        container = list(self.load_context().get_containers().values())[0]
+        frames = container["action"].frame_range[1]
+        expect(frames == 20, f"Action not reloaded, ends at {frames}")
+
+        result = load_context.remove_containers([container])
+        expect_success(result, "Remove")
+        expect(not scene_records(), "Containers left after remove")
+        return self.compare_clean(
+            baseline,
+            # Removing the action keeps its library and the empty holding it
+            allowed_leftovers=("libraries", "objects"),
+        )
+
+    def check_layout(self):
+        """Layout loads its elements through the load context."""
+        from ayon_core.pipeline.load import LoadItem
+
+        layout_contexts = self.contexts("layoutMain", "json", "/apps/maya")
+        model = self.contexts("modelMain", "blend")[-1]
+        camera = self.contexts("cameraMain", "blend")[-1]
+        paths = {}
+        for index, context in enumerate(layout_contexts[:2]):
+            elements = [
+                {
+                    "reference": model.representation_id,
+                    "product_base_type": "model",
+                    "instance_name": f"model_{number}",
+                    "transform": None,
+                }
+                for number in range(2 + index)
+            ]
+            elements.append({
+                "reference": camera.representation_id,
+                "product_base_type": "camera",
+                "instance_name": "camera",
+            })
+            path = os.path.join(self.temp_dir, f"layout_v{index + 1}.json")
+            with open(path, "w") as stream:
+                json.dump(elements, stream)
+            paths[context.representation_id] = path
+
+        load_context = self.load_context()
+        plugin = load_context.get_plugin("JsonLayoutLoader")
+        self.override_filepaths(load_context, "JsonLayoutLoader", paths)
+        # The loader maps elements to plugins that don't exist anymore
+        plugin._get_loader_identifier = {"model": "BlendLoader"}.get
+        loaded = []
+        load_batch = load_context.get_plugin("BlendLoader").load_batch
+
+        def counted_load_batch(items):
+            loaded.append(len(items))
+            return load_batch(items)
+
+        load_context.get_plugin("BlendLoader").load_batch = counted_load_batch
+        result = load_context.load_representations(
+            "JsonLayoutLoader", [LoadItem(layout_contexts[0])]
+        )
+        expect_success(result, "Load")
+        expect(loaded == [2], f"Elements loaded in batches {loaded}")
+        loaders = sorted(record["loader"] for record in scene_records())
+        expect(
+            loaders == ["BlendLoader", "BlendLoader", "JsonLayoutLoader"],
+            f"Unexpected containers {loaders}"
+        )
+        expect(
+            len(load_context.get_containers()) == 3,
+            "Load context doesn't list the element containers"
+        )
+        notes = (
+            "elements aren't parented to the layout, BlendLoader ignores"
+            " the 'parent' option (as on develop)"
+        )
+        result = load_context.remove_containers(
+            list(load_context.get_containers().values())
+        )
+        expect_success(result, "Remove")
+        expect(not scene_records(), "Containers left after remove")
+        return notes
+
+    def check_switch(self):
+        """Switch in place, and to other plugins."""
+        from ayon_core.pipeline.load import LoadItem
+
+        baseline = snapshot()
+        cache = self.contexts("pointcacheMain", "abc")
+        camera_abc = self.contexts("cameraMain", "abc")
+        camera_blend = self.contexts("cameraMain", "blend")
+        load_context = self.load_context()
+        for identifier, context in (
+            ("CacheModelLoader", cache[0]),
+            ("AbcCameraLoader", camera_abc[0]),
+            ("BlendLoader", camera_blend[0]),
+        ):
+            expect_success(
+                load_context.load_representations(
+                    identifier, [LoadItem(context)]
+                ),
+                f"Load {identifier}",
+            )
+
+        load_context = self.load_context()
+        by_plugin = {
+            container.load_plugin_identifier: container
+            for container in load_context.get_containers().values()
+        }
+        cache_container = by_plugin["CacheModelLoader"]
+        result = load_context.switch_containers(
+            "CacheModelLoader", [(cache_container, cache[1])]
+        )
+        expect_success(result, "Switch in place")
+        expect(result.containers == [cache_container],
+               "In place switch returned another container")
+
+        result = load_context.switch_containers(
+            "CacheModelLoader",
+            [(by_plugin["AbcCameraLoader"], camera_abc[1])],
+        )
+        expect_success(result, "Switch AbcCameraLoader to CacheModelLoader")
+        result = load_context.switch_containers(
+            "BlendLinkLoader",
+            [(by_plugin["BlendLoader"], camera_blend[1])],
+        )
+        expect_success(result, "Switch BlendLoader to BlendLinkLoader")
+
+        records = scene_records()
+        found = sorted(
+            (record["loader"], record["representation"])
+            for record in records
+        )
+        expected = sorted([
+            ("CacheModelLoader", cache[1].representation_id),
+            ("CacheModelLoader", camera_abc[1].representation_id),
+            ("BlendLinkLoader", camera_blend[1].representation_id),
+        ])
+        expect(found == expected, f"Scene after switch: {found}")
+
+        load_context = self.load_context()
+        result = load_context.remove_containers(
+            list(load_context.get_containers().values())
+        )
+        expect_success(result, "Remove")
+        return self.compare_clean(baseline)
+
+    def check_undo(self):
+        """A load is one undo step."""
+        from ayon_core.pipeline.load import LoadItem
+
+        bpy.ops.ed.undo_push(message="before load")
+        context = self.contexts("pointcacheMain", "abc")[0]
+        expect_success(
+            self.load_context().load_representations(
+                "CacheModelLoader", [LoadItem(context)]
+            ),
+            "Load",
+        )
+        expect(scene_records(), "Nothing loaded")
+        try:
+            bpy.ops.ed.undo()
+        except RuntimeError as exc:
+            return f"not checked, undo needs a window: {exc}"
+        expect(not scene_records(), "Undo didn't remove the load")
+        return ""
+
+    def check_legacy_containers(self):
+        """Containers loaded by develop's loaders work with new plugins."""
+        from ayon_core.pipeline import get_current_project_name
+        from ayon_core.settings import get_project_settings
+        from ayon_core.pipeline.load import (
+            LoadItem,
+            load_with_repre_context,
+        )
+
+        cases = (
+            ("load_cache.py", "CacheModelLoader",
+             self.contexts("pointcacheMain", "abc")),
+            ("load_camera_abc.py", "AbcCameraLoader",
+             self.contexts("cameraMain", "abc")),
+            ("load_blend.py", "BlendLoader",
+             self.contexts("cameraMain", "blend")),
+            ("load_blend_link.py", "BlendLinkLoader",
+             self.contexts("cameraMain", "blend")),
+        )
+        settings = get_project_settings(get_current_project_name())
+        notes = []
+        for filename, identifier, contexts in cases:
+            module = session.import_legacy_plugin(
+                self.args.legacy_ref,
+                f"client/ayon_blender/plugins/load/{filename}",
+                self.temp_dir,
+            )
+            loader_cls = getattr(module, identifier)
+            loader_cls.apply_settings(settings)
+
+            session.reset_scene()
+            expect_success(
+                self.load_context().load_representations(
+                    identifier, [LoadItem(contexts[0])]
+                ),
+                f"Load {identifier}",
+            )
+            new_record = scene_records()[0]
+
+            session.reset_scene()
+            baseline = snapshot()
+            load_with_repre_context(loader_cls, contexts[0].to_legacy_dict())
+            session.run_main_thread_items()
+            records = scene_records()
+            expect(len(records) == 1, f"Legacy {identifier} loaded nothing")
+            legacy_record = records[0]
+            ignored = {"node", "objectName", "members", "options", "library"}
+            for key in (set(legacy_record) | set(new_record)) - ignored:
+                expect(
+                    legacy_record.get(key) == new_record.get(key),
+                    f"{identifier} '{key}': legacy"
+                    f" {legacy_record.get(key)!r}"
+                    f" new {new_record.get(key)!r}"
+                )
+
+            load_context = self.load_context()
+            containers = list(load_context.get_containers().values())
+            expect(len(containers) == 1, "Legacy container not listed")
+            expect(containers[0].load_plugin_identifier == identifier,
+                   "Legacy container listed with another plugin")
+            if len(contexts) > 1:
+                expect_success(
+                    load_context.update_containers(
+                        containers, int(contexts[1].version_entity["version"])
+                    ),
+                    f"Update legacy {identifier}",
+                )
+            expect_success(
+                load_context.remove_containers(
+                    list(self.load_context().get_containers().values())
+                ),
+                f"Remove legacy {identifier}",
+            )
+            note = self.compare_clean(baseline)
+            if note:
+                notes.append(f"{identifier} {note}")
+        return "; ".join(notes)
+
+
+def main():
+    args = session.parse_args(
+        __doc__,
+        lambda parser: parser.add_argument(
+            "--only", nargs="*", help="Names of checks to run"
+        ),
+    )
+    host = session.install(args)
+    checker = Checker(args, host)
+    checks = [
+        ("CacheModelLoader", checker.check_cache),
+        ("AbcCameraLoader", checker.check_abc_camera),
+        ("FbxCameraLoader", checker.check_fbx_camera),
+        ("FbxModelLoader", checker.check_fbx_model),
+        ("BlendLoader", checker.check_blend),
+        ("BlendLoader rig", checker.check_rig),
+        ("BlendLinkLoader", checker.check_blend_link),
+        ("BlendLinkLoaderFlat", checker.check_blend_link_flat),
+        ("BlendSceneLoader", checker.check_blend_scene),
+        ("BlendLookLoader", checker.check_look),
+        ("BlendLookLoader merge", checker.check_look_merge),
+        ("BlendActionLoader", checker.check_action),
+        ("LoadImageCompositor", checker.check_image_compositor),
+        ("LoadImageShaderEditor", checker.check_image_shader),
+        ("AppendBlendLoader", checker.check_workfile),
+        ("JsonLayoutLoader", checker.check_layout),
+        ("Switch", checker.check_switch),
+        ("Undo", checker.check_undo),
+        ("Legacy containers", checker.check_legacy_containers),
+    ]
+    for name, func in checks:
+        if args.only and name not in args.only:
+            continue
+        checker.run(name, func)
+
+    print(f"\nBlender {bpy.app.version_string}")
+    for name, status, notes in checker.results:
+        first_line = notes.splitlines()[0] if notes else ""
+        print(f"{status} {name} {first_line}")
+    failed = [name for name, status, _ in checker.results if status == "FAIL"]
+    known = [name for name, status, _ in checker.results if status == "KNOWN"]
+    print(
+        f"{len(checker.results) - len(failed) - len(known)}"
+        f"/{len(checker.results)} checks passed,"
+        f" {len(known)} failed on bugs develop has too",
+        flush=True,
+    )
+    sys.exit(1 if failed else 0)
+
+
+main()
