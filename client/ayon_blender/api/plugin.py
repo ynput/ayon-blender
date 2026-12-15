@@ -21,6 +21,7 @@ from ayon_core.pipeline.create import CreateContext
 from ayon_core.pipeline.load import (
     ContainerItem,
     LoadError,
+    LoadItem,
     LoadItemResult,
     LoadPlugin,
     RepresentationContext,
@@ -804,21 +805,21 @@ class BlenderLoadPlugin(LoadPlugin):
             raise LoadError(f"{path} doesn't exist.")
         return path
 
-    def get_container_names(
-        self, context: RepresentationContext
-    ) -> tuple[str, str]:
+    def get_container_names(self, item: LoadItem) -> tuple[str, str]:
         """Namespace and group name of a new container.
 
-        Both are unique among the containers in the scene.
+        The group name is unique among the containers in the scene, so is
+            the namespace unless the caller asked for one.
 
         Returns:
             tuple[str, str]: Namespace and group name.
 
         """
+        context = item.context
         folder_name = context.folder_entity["name"]
         product_name = context.product_name
         unique_number = get_unique_number(folder_name, product_name)
-        namespace = f"{folder_name}_{unique_number}"
+        namespace = item.namespace or f"{folder_name}_{unique_number}"
         group_name = prepare_scene_name(
             folder_name, product_name, unique_number
         )

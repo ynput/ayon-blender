@@ -48,7 +48,7 @@ class BlendLinkLoader(plugin.BlenderLoadPlugin):
         # Load a single Collection from the .blend file
         # TODO: Disallow loading same collection?
         name = context.product_name
-        namespace, group_name = self.get_container_names(context)
+        namespace, group_name = self.get_container_names(item)
         data = {
             "context": context,
             "name": name,

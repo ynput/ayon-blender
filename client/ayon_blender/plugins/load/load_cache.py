@@ -288,7 +288,7 @@ class CacheModelLoader(plugin.BlenderLoadPlugin):
         product_name = context.product_name
 
         asset_name = plugin.prepare_scene_name(folder_name, product_name)
-        namespace, group_name = self.get_container_names(context)
+        namespace, group_name = self.get_container_names(item)
 
         asset_group = bpy.data.objects.new(group_name, object_data=None)
         asset_group.empty_display_type = 'SINGLE_ARROW'

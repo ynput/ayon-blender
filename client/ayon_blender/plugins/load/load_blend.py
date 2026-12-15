@@ -216,7 +216,7 @@ class BlendLoader(plugin.BlenderLoadPlugin):
         product_base_type = context.product_base_type or "model"
 
         asset_name = plugin.prepare_scene_name(folder_name, product_name)
-        namespace, group_name = self.get_container_names(context)
+        namespace, group_name = self.get_container_names(item)
 
         container, members = self._process_data(libpath, group_name)
 

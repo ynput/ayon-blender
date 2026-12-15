@@ -55,7 +55,7 @@ class BlendActionLoader(plugin.BlenderLoadPlugin):
         folder_name = context.folder_entity["name"]
         name = context.product_name
         lib_container = plugin.prepare_scene_name(folder_name, name)
-        namespace, _ = self.get_container_names(context)
+        namespace, _ = self.get_container_names(item)
 
         container = bpy.data.collections.new(lib_container)
         containerise_existing(

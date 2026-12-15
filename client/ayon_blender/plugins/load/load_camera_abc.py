@@ -107,7 +107,7 @@ class AbcCameraLoader(plugin.BlenderLoadPlugin):
         product_name = context.product_name
 
         asset_name = plugin.prepare_scene_name(folder_name, product_name)
-        namespace, group_name = self.get_container_names(context)
+        namespace, group_name = self.get_container_names(item)
 
         asset_group = bpy.data.objects.new(group_name, object_data=None)
         add_to_ayon_container(asset_group)

@@ -117,20 +117,23 @@ class JsonLayoutLoader(plugin.BlenderLoadPlugin):
                     '')) + "." + element.get('animation')
 
             element_items.append(
-                (identifier, element.get('reference'), options)
+                (identifier, element.get('reference'), instance_name, options)
             )
 
         contexts_by_repre_id = self.load_context.get_representation_contexts(
-            {repre_id for _, repre_id, _ in element_items}
+            {repre_id for _, repre_id, _, _ in element_items}
         )
         items_by_identifier = collections.defaultdict(list)
-        for identifier, repre_id, options in element_items:
+        for identifier, repre_id, instance_name, options in element_items:
             context = contexts_by_repre_id.get(repre_id)
             if context is None:
                 self.log.error(f"Representation '{repre_id}' not found")
                 continue
             items_by_identifier[identifier].append(LoadItem(
-                context, options=options, parent_id=asset_group.name
+                context,
+                options=options,
+                parent_id=asset_group.name,
+                namespace=instance_name,
             ))
 
         for identifier, items in items_by_identifier.items():
@@ -169,7 +172,7 @@ class JsonLayoutLoader(plugin.BlenderLoadPlugin):
         product_name = context.product_name
 
         asset_name = plugin.prepare_scene_name(folder_name, product_name)
-        namespace, group_name = self.get_container_names(context)
+        namespace, group_name = self.get_container_names(item)
 
         asset_group = bpy.data.objects.new(group_name, object_data=None)
         asset_group.empty_display_type = 'SINGLE_ARROW'

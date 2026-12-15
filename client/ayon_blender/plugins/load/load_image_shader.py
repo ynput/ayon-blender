@@ -89,7 +89,7 @@ class LoadImageShaderEditor(plugin.BlenderLoadPlugin):
     ) -> list[ContainerItem]:
         context = item.context
         path = self.get_filepath(context)
-        namespace, _ = self.get_container_names(context)
+        namespace, _ = self.get_container_names(item)
 
         # In the current objects selection, I get the first one that is a
         # MESH or a SURFACE.

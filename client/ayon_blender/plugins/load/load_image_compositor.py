@@ -26,7 +26,7 @@ class LoadImageCompositor(plugin.BlenderLoadPlugin):
     def load(self, item: LoadItem) -> list[ContainerItem]:
         context = item.context
         path = self.get_filepath(context)
-        namespace, _ = self.get_container_names(context)
+        namespace, _ = self.get_container_names(item)
 
         # Get the scene's compositor node tree
         node_tree = lib.get_scene_node_tree(ensure_exists=True)
