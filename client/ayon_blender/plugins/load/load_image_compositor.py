@@ -1,40 +1,37 @@
+from __future__ import annotations
+
 import os
-from typing import Dict, List, Optional
+from typing import Optional
 
 import bpy
 
 from ayon_core.lib.transcoding import VIDEO_EXTENSIONS
-from ayon_blender.api import plugin, lib
 from ayon_core.pipeline import AYON_CONTAINER_ID
+from ayon_core.pipeline.load import (
+    ContainerItem,
+    LoadItem,
+    RepresentationContext,
+)
+from ayon_blender.api import plugin, lib
 
 
-class LoadImageCompositor(plugin.BlenderLoader):
+class LoadImageCompositor(plugin.BlenderLoadPlugin):
     """Load media to the compositor."""
 
     product_base_types = {"render", "image", "plate"}
-    product_types = product_base_types
     representations = {"*"}
 
     label = "Load in Compositor"
-    icon = "code-fork"
-    color = "orange"
 
-    def process_asset(
-        self, context: dict, name: str, namespace: Optional[str] = None,
-        options: Optional[Dict] = None
-    ) -> Optional[List]:
-        """
-        Arguments:
-            name: Use pre-defined name
-            namespace: Use pre-defined namespace
-            context: Full parenthood of representation to load
-            options: Additional settings dictionary
-        """
+    def load(self, item: LoadItem) -> list[ContainerItem]:
+        context = item.context
+        path = self.get_filepath(context)
+        namespace, _ = self.get_container_names(context)
+
         # Get the scene's compositor node tree
         node_tree = lib.get_scene_node_tree(ensure_exists=True)
 
         # Load the image in data
-        path = self.filepath_from_context(context)
         image = bpy.data.images.load(path, check_existing=True)
 
         # Create a new image node
@@ -45,17 +42,17 @@ class LoadImageCompositor(plugin.BlenderLoader):
         data = {
             "schema": "ayon:container-3.0",
             "id": AYON_CONTAINER_ID,
-            "name": name,
-            "namespace": namespace or '',
-            "loader": str(self.__class__.__name__),
-            "representation": context["representation"]["id"],
-            "project_name": context["project"]["name"],
+            "name": context.product_name,
+            "namespace": namespace,
+            "loader": self.identifier,
+            "representation": context.representation_id,
+            "project_name": context.project_name,
         }
         lib.imprint(img_comp_node, data)
 
-        return [img_comp_node]
+        return [self.container_from_node(img_comp_node)]
 
-    def exec_remove(self, container: Dict) -> bool:
+    def remove(self, container: ContainerItem) -> None:
         """Remove the image comp node"""
         img_comp_node = container["node"]
         image: Optional[bpy.types.Image] = img_comp_node.image
@@ -67,9 +64,9 @@ class LoadImageCompositor(plugin.BlenderLoader):
         # Delete the image if it remains unused
         self.remove_image_if_unused(image)
 
-        return True
-
-    def exec_update(self, container: Dict, context: Dict):
+    def update(
+        self, container: ContainerItem, context: RepresentationContext
+    ) -> None:
         """Update the image comp node to new context version."""
         path = self.filepath_from_context(context)
         img_comp_node = container["node"]
@@ -84,13 +81,13 @@ class LoadImageCompositor(plugin.BlenderLoader):
 
         # Update representation id
         lib.imprint(img_comp_node, {
-            "representation": context["representation"]["id"],
-            "project_name": context["project"]["name"],
+            "representation": context.representation_id,
+            "project_name": context.project_name,
         })
 
     def set_source_and_colorspace(
         self,
-        context: dict,
+        context: RepresentationContext,
         image_comp_node: bpy.types.CompositorNodeImage
     ):
         """
@@ -99,7 +96,7 @@ class LoadImageCompositor(plugin.BlenderLoader):
         """
 
         image = image_comp_node.image
-        representation: dict = context["representation"]
+        representation: dict = context.representation_entity
 
         # Set image source
         source = "FILE"  # Single image file
@@ -116,7 +113,7 @@ class LoadImageCompositor(plugin.BlenderLoader):
 
         # Set duration on the compositor node if sequence is used
         if source in {"SEQUENCE", "MOVIE"}:
-            version_attrib: dict = context["version"]["attrib"]
+            version_attrib: dict = context.version_entity["attrib"]
             frame_start = version_attrib.get("frameStart", 0)
             frame_end = version_attrib.get("frameEnd", 0)
             handle_start = version_attrib.get("handleStart", 0)
