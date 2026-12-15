@@ -12,10 +12,15 @@ Representations of '/apps/blender' and a few other folders of the 'test'
     there, so those are generated in a temporary folder and loaded with
     contexts of other products.
 
-Exits with code 1 when a check fails.
+'AudioLoader' needs a window: run Blender without '--background', e.g.
+    with '--no-window-focus' and '--only AudioLoader', the checks run once
+    the window is ready and Blender quits.
+
+Exits with code 1 when a check fails, headless.
 """
 from __future__ import annotations
 
+import collections
 import os
 import sys
 import tempfile
@@ -43,6 +48,10 @@ class CheckFailed(Exception):
 
 class KnownIssue(Exception):
     """Failure of a bug that develop has too."""
+
+
+class Skipped(Exception):
+    pass
 
 
 def snapshot() -> dict[str, set[str]]:
@@ -121,10 +130,15 @@ class Checker:
         session.reset_scene()
         print(f"\n=== {name}", flush=True)
         try:
-            notes = func()
+            with session.window_context():
+                notes = func()
         except KnownIssue as exc:
             print(f"KNOWN {name} {exc}", flush=True)
             self.results.append((name, "KNOWN", str(exc)))
+            return
+        except Skipped as exc:
+            print(f"SKIP {name} {exc}", flush=True)
+            self.results.append((name, "SKIP", str(exc)))
             return
         except Exception as exc:
             if isinstance(exc, CheckFailed):
@@ -360,6 +374,13 @@ class Checker:
         expect(not scene_records(), "Containers left after remove")
         bpy.data.materials.remove(material)
         return self.compare_clean(baseline)
+
+    def check_audio(self):
+        if bpy.app.background:
+            raise Skipped("needs a window, run Blender without --background")
+        return self.check_cycle("AudioLoader", self.contexts(
+            "audioMain", "wav", "/prtest/sq01/Video_1sq01sh010"
+        ))
 
     def check_workfile(self):
         from ayon_core.pipeline.load import LoadItem
@@ -757,30 +778,45 @@ def main():
         ("BlendActionLoader", checker.check_action),
         ("LoadImageCompositor", checker.check_image_compositor),
         ("LoadImageShaderEditor", checker.check_image_shader),
+        ("AudioLoader", checker.check_audio),
         ("AppendBlendLoader", checker.check_workfile),
         ("JsonLayoutLoader", checker.check_layout),
         ("Switch", checker.check_switch),
         ("Undo", checker.check_undo),
         ("Legacy containers", checker.check_legacy_containers),
     ]
-    for name, func in checks:
-        if args.only and name not in args.only:
-            continue
-        checker.run(name, func)
 
-    print(f"\nBlender {bpy.app.version_string}")
-    for name, status, notes in checker.results:
-        first_line = notes.splitlines()[0] if notes else ""
-        print(f"{status} {name} {first_line}")
-    failed = [name for name, status, _ in checker.results if status == "FAIL"]
-    known = [name for name, status, _ in checker.results if status == "KNOWN"]
-    print(
-        f"{len(checker.results) - len(failed) - len(known)}"
-        f"/{len(checker.results)} checks passed,"
-        f" {len(known)} failed on bugs develop has too",
-        flush=True,
-    )
-    sys.exit(1 if failed else 0)
+    def run_checks():
+        for name, func in checks:
+            if args.only and name not in args.only:
+                continue
+            checker.run(name, func)
+
+        print(f"\nBlender {bpy.app.version_string}")
+        for name, status, notes in checker.results:
+            first_line = notes.splitlines()[0] if notes else ""
+            print(f"{status} {name} {first_line}")
+        counts = collections.Counter(
+            status for _, status, _ in checker.results
+        )
+        print(
+            f"{counts['PASS']}/{len(checker.results)} checks passed,"
+            f" {counts['KNOWN']} failed on bugs develop has too,"
+            f" {counts['SKIP']} skipped",
+            flush=True,
+        )
+        return 1 if counts["FAIL"] else 0
+
+    if bpy.app.background:
+        sys.exit(run_checks())
+
+    # With a window the checks run once the window is ready
+    def run_and_quit():
+        run_checks()
+        with session.window_context():
+            bpy.ops.wm.quit_blender()
+
+    bpy.app.timers.register(run_and_quit, first_interval=1.0)
 
 
 main()

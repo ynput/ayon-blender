@@ -14,6 +14,7 @@ and AYON_TASK_NAME in the environment.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib.util
 import os
 import subprocess
@@ -55,6 +56,8 @@ def install(args: argparse.Namespace):
     # Blender's own packages, e.g. its PySide6, come first
     sys.path.extend(args.site_packages)
     os.environ["AYON_PROJECT_NAME"] = args.project
+    # Set by the launcher, the AYON menu of a Blender window needs it
+    os.environ.setdefault("AYON_MENU_LABEL", "AYON")
 
     from ayon_core.pipeline import install_host
     from ayon_blender.api import BlenderHost
@@ -62,6 +65,18 @@ def install(args: argparse.Namespace):
     host = BlenderHost()
     install_host(host)
     return host
+
+
+def window_context():
+    """Context of the first window, as operators run from the UI have.
+
+    Timers run without window, headless Blender has no window.
+    """
+    windows = bpy.context.window_manager.windows
+    if bpy.context.window is not None or not windows:
+        return contextlib.nullcontext()
+    window = windows[0]
+    return bpy.context.temp_override(window=window, screen=window.screen)
 
 
 def reset_scene():
