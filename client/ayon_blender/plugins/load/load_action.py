@@ -119,6 +119,8 @@ class BlendActionLoader(plugin.BlenderLoadPlugin):
             action.library.name = os.path.basename(libpath)
             action.library.filepath = libpath
             action.library.reload()
+            # Reloading replaces the action, its users point to the new one
+            container["action"] = collection[AYON_PROPERTY]["action"]
 
         metadata_update(
             collection, {"representation": context.representation_id}

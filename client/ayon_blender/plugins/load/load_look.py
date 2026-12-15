@@ -166,6 +166,7 @@ class BlendLookLoader(plugin.BlenderLoadPlugin):
                     " Updating container library to use existing library."
                 )
                 new_metadata["library"] = existing_library
+                container["library"] = existing_library
 
         new_metadata["representation"] = context.representation_id
         metadata_update(collection, new_metadata)

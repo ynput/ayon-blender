@@ -232,6 +232,8 @@ class AudioLoader(plugin.BlenderLoadPlugin):
         metadata["representation"] = repre_entity["id"]
         metadata["audio"] = new_audio
         metadata["project_name"] = context.project_name
+        container["libpath"] = str(libpath)
+        container["audio"] = new_audio
 
     def remove(self, container: ContainerItem) -> None:
         """Remove an audio strip from the sequence editor and the container.
