@@ -1,12 +1,19 @@
 """Load an asset in Blender from an Alembic file."""
+from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict, List, Optional, Union
+from typing import Dict, Optional, Union
 
 import bpy
 
 from ayon_core.lib import BoolDef
 from ayon_core.pipeline import AYON_CONTAINER_ID
+from ayon_core.pipeline.load import (
+    ContainerItem,
+    LoadItem,
+    LoadItemResult,
+    RepresentationContext,
+)
 
 from ayon_blender.api.constants import (
     AYON_PROPERTY,
@@ -53,7 +60,7 @@ class ObjectPathMatcher:
         return None
 
 
-class CacheModelLoader(plugin.BlenderLoader):
+class CacheModelLoader(plugin.BlenderLoadPlugin):
     """Load cache models.
 
     Stores the imported asset in a collection named after the asset.
@@ -62,25 +69,21 @@ class CacheModelLoader(plugin.BlenderLoader):
         At least for now it only supports Alembic files.
     """
     product_base_types = {"*"}
-    product_types = product_base_types
     representations = {"*"}
     extensions = {"abc", "usd", "usda", "usdc", "usdz", "obj"}
 
     label = "Load Cache"
-    icon = "code-fork"
-    color = "orange"
 
     always_add_cache_reader = False
     add_namespace = True
 
-    @classmethod
-    def get_options(cls, contexts):
+    def get_options(self, contexts):
         return [
             BoolDef("always_add_cache_reader",
-                    default=cls.always_add_cache_reader,
+                    default=self.always_add_cache_reader,
                     label="Always Add Cache Reader (Alembic)"),
             BoolDef("add_namespace",
-                    default=cls.add_namespace,
+                    default=self.add_namespace,
                     label="Add namespace to objects"),
         ]
 
@@ -194,17 +197,14 @@ class CacheModelLoader(plugin.BlenderLoader):
 
         return libpath
 
-    def _remove(self, asset_group, remove_asset_group=False):
+    def _get_datablocks(self, asset_group) -> set:
         datablocks = set()
 
         for obj in asset_group.children_recursive:
             datablocks.add(obj)
             if obj.data is not None:
                 datablocks.add(obj.data)
-
-        if remove_asset_group:
-            datablocks.add(asset_group)
-        bpy.data.batch_remove(datablocks)
+        return datablocks
 
     def _process(self, libpath, asset_group, group_name, options: Dict):
         if options is None:
@@ -280,28 +280,15 @@ class CacheModelLoader(plugin.BlenderLoader):
             for collection in group_collections:
                 collection.objects.link(obj)
 
-    def process_asset(
-        self, context: dict, name: str, namespace: Optional[str] = None,
-        options: Optional[Dict] = None
-    ) -> Optional[List]:
-        """
-        Arguments:
-            name: Use pre-defined name
-            namespace: Use pre-defined namespace
-            context: Full parenthood of representation to load
-            options: Additional settings dictionary
-        """
-
-        libpath = self.filepath_from_context(context)
-        folder_name = context["folder"]["name"]
-        product_name = context["product"]["name"]
+    def load(self, item: LoadItem) -> list[ContainerItem]:
+        context = item.context
+        options = item.options
+        libpath = self.get_filepath(context)
+        folder_name = context.folder_entity["name"]
+        product_name = context.product_name
 
         asset_name = plugin.prepare_scene_name(folder_name, product_name)
-        unique_number = plugin.get_unique_number(folder_name, product_name)
-        group_name = plugin.prepare_scene_name(
-            folder_name, product_name, unique_number
-        )
-        namespace = namespace or f"{folder_name}_{unique_number}"
+        namespace, group_name = self.get_container_names(context)
 
         asset_group = bpy.data.objects.new(group_name, object_data=None)
         asset_group.empty_display_type = 'SINGLE_ARROW'
@@ -317,22 +304,22 @@ class CacheModelLoader(plugin.BlenderLoader):
         asset_group[AYON_PROPERTY] = {
             "schema": "ayon:container-3.0",
             "id": AYON_CONTAINER_ID,
-            "name": name,
-            "namespace": namespace or '',
-            "loader": str(self.__class__.__name__),
-            "representation": context["representation"]["id"],
-            "project_name": context["project"]["name"],
+            "name": product_name,
+            "namespace": namespace,
+            "loader": self.identifier,
+            "representation": context.representation_id,
+            "project_name": context.project_name,
             # Blender-specific metadata
             "libpath": libpath,
             "asset_name": asset_name,
             "objectName": group_name,
-            "options": options or {}
+            "options": options
         }
+        return [self.container_from_node(asset_group)]
 
-        self[:] = objects
-        return objects
-
-    def exec_update(self, container: Dict, context: Dict):
+    def update(
+        self, container: ContainerItem, context: RepresentationContext
+    ) -> None:
         """Update the loaded asset.
 
         This will remove all objects of the current collection, load the new
@@ -344,7 +331,6 @@ class CacheModelLoader(plugin.BlenderLoader):
         Warning:
             No nested collections are supported at the moment!
         """
-        repre_entity = context["representation"]
         object_name = container["objectName"]
         asset_group = bpy.data.objects.get(object_name)
         libpath = Path(self.filepath_from_context(context))
@@ -379,7 +365,7 @@ class CacheModelLoader(plugin.BlenderLoader):
             # Special behavior for USD files
             options = container.get("options", {})
             mat = asset_group.matrix_basis.copy()
-            self._remove(asset_group)
+            bpy.data.batch_remove(self._get_datablocks(asset_group))
 
             objects = self._process(str(libpath), asset_group, object_name, options)
 
@@ -392,28 +378,21 @@ class CacheModelLoader(plugin.BlenderLoader):
                                               libpath)
 
         metadata["libpath"] = str(libpath)
-        metadata["representation"] = repre_entity["id"]
-        metadata["project_name"] = context["project"]["name"]
+        metadata["representation"] = context.representation_id
+        metadata["project_name"] = context.project_name
 
-    def exec_remove(self, container: Dict) -> bool:
-        """Remove an existing container from a Blender scene.
-
-        Arguments:
-            container (ayon:container-1.0): Container to remove,
-                from `host.ls()`.
-
-        Returns:
-            bool: Whether the container was deleted.
+    def remove_batch(
+        self, containers: list[ContainerItem]
+    ) -> list[LoadItemResult]:
+        """Remove containers from the Blender scene.
 
         Warning:
             No nested collections are supported at the moment!
         """
-        object_name = container["objectName"]
-        asset_group = bpy.data.objects.get(object_name)
+        def _get_datablocks(container):
+            asset_group = bpy.data.objects.get(container["objectName"])
+            if not asset_group:
+                return set()
+            return self._get_datablocks(asset_group) | {asset_group}
 
-        if not asset_group:
-            return False
-
-        self._remove(asset_group, remove_asset_group=True)
-
-        return True
+        return self.remove_datablocks_batch(containers, _get_datablocks)

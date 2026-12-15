@@ -1,12 +1,18 @@
 """Load an asset in Blender from an Alembic file."""
+from __future__ import annotations
 
 from pathlib import Path
 from pprint import pformat
-from typing import Dict, List, Optional
 
 import bpy
 
 from ayon_core.pipeline import AYON_CONTAINER_ID
+from ayon_core.pipeline.load import (
+    ContainerItem,
+    LoadItem,
+    LoadItemResult,
+    RepresentationContext,
+)
 from ayon_blender.api import plugin, lib
 from ayon_blender.api.constants import (
     AYON_PROPERTY,
@@ -15,22 +21,19 @@ from ayon_blender.api.constants import (
 from ayon_blender.api.pipeline import add_to_ayon_container
 
 
-class FbxCameraLoader(plugin.BlenderLoader):
+class FbxCameraLoader(plugin.BlenderLoadPlugin):
     """Load a camera from FBX.
 
     Stores the imported asset in an empty named after the asset.
     """
 
     product_base_types = {"camera"}
-    product_types = product_base_types
     representations = {"*"}
     extensions = {"fbx"}
 
     label = "Load Camera (FBX)"
-    icon = "code-fork"
-    color = "orange"
 
-    def _remove(self, asset_group, remove_asset_group=False):
+    def _get_datablocks(self, asset_group) -> set:
         objects = list(asset_group.children)
         datablocks = set()
 
@@ -40,10 +43,7 @@ class FbxCameraLoader(plugin.BlenderLoader):
             elif obj.type == 'EMPTY':
                 objects.extend(obj.children)
                 datablocks.add(obj)
-
-        if remove_asset_group:
-            datablocks.add(asset_group)
-        bpy.data.batch_remove(datablocks)
+        return datablocks
 
     def _process(self, libpath, asset_group, group_name):
         plugin.deselect_all()
@@ -84,55 +84,39 @@ class FbxCameraLoader(plugin.BlenderLoader):
 
         return objects
 
-    def process_asset(
-        self, context: dict, name: str, namespace: Optional[str] = None,
-        options: Optional[Dict] = None
-    ) -> Optional[List]:
-        """
-        Arguments:
-            name: Use pre-defined name
-            namespace: Use pre-defined namespace
-            context: Full parenthood of representation to load
-            options: Additional settings dictionary
-        """
-        libpath = self.filepath_from_context(context)
-        folder_name = context["folder"]["name"]
-        product_name = context["product"]["name"]
+    def load(self, item: LoadItem) -> list[ContainerItem]:
+        context = item.context
+        libpath = self.get_filepath(context)
+        folder_name = context.folder_entity["name"]
+        product_name = context.product_name
 
         asset_name = plugin.prepare_scene_name(folder_name, product_name)
-        unique_number = plugin.get_unique_number(folder_name, product_name)
-        group_name = plugin.prepare_scene_name(
-            folder_name, product_name, unique_number
-        )
-        namespace = namespace or f"{folder_name}_{unique_number}"
+        namespace, group_name = self.get_container_names(context)
 
         asset_group = bpy.data.objects.new(group_name, object_data=None)
         add_to_ayon_container(asset_group)
 
         self._process(libpath, asset_group, group_name)
 
-        objects = [asset_group]
-        objects.extend(asset_group.children_recursive)
-
         bpy.context.scene.collection.objects.link(asset_group)
 
         asset_group[AYON_PROPERTY] = {
             "schema": "ayon:container-3.0",
             "id": AYON_CONTAINER_ID,
-            "name": name,
-            "namespace": namespace or '',
-            "loader": str(self.__class__.__name__),
-            "representation": context["representation"]["id"],
+            "name": product_name,
+            "namespace": namespace,
+            "loader": self.identifier,
+            "representation": context.representation_id,
             "libpath": libpath,
             "asset_name": asset_name,
             "objectName": group_name,
-            "project_name": context["project"]["name"],
+            "project_name": context.project_name,
         }
+        return [self.container_from_node(asset_group)]
 
-        self[:] = objects
-        return objects
-
-    def exec_update(self, container: Dict, context: Dict):
+    def update(
+        self, container: ContainerItem, context: RepresentationContext
+    ) -> None:
         """Update the loaded asset.
 
         This will remove all objects of the current collection, load the new
@@ -144,7 +128,7 @@ class FbxCameraLoader(plugin.BlenderLoader):
         Warning:
             No nested collections are supported at the moment!
         """
-        repre_entity = context["representation"]
+        repre_entity = context.representation_entity
         object_name = container["objectName"]
         asset_group = bpy.data.objects.get(object_name)
         libpath = Path(self.filepath_from_context(context))
@@ -152,7 +136,7 @@ class FbxCameraLoader(plugin.BlenderLoader):
 
         self.log.info(
             "Container: %s\nRepresentation: %s",
-            pformat(container, indent=2),
+            pformat(container.scene_data, indent=2),
             pformat(repre_entity, indent=2),
         )
 
@@ -189,34 +173,27 @@ class FbxCameraLoader(plugin.BlenderLoader):
 
         mat = asset_group.matrix_basis.copy()
 
-        self._remove(asset_group)
+        bpy.data.batch_remove(self._get_datablocks(asset_group))
         self._process(str(libpath), asset_group, object_name)
 
         asset_group.matrix_basis = mat
 
         metadata["libpath"] = str(libpath)
         metadata["representation"] = repre_entity["id"]
-        metadata["project_name"] = context["project"]["name"]
+        metadata["project_name"] = context.project_name
 
-    def exec_remove(self, container: Dict) -> bool:
-        """Remove an existing container from a Blender scene.
-
-        Arguments:
-            container (ayon:container-1.0): Container to remove,
-                from `host.ls()`.
-
-        Returns:
-            bool: Whether the container was deleted.
+    def remove_batch(
+        self, containers: list[ContainerItem]
+    ) -> list[LoadItemResult]:
+        """Remove containers from the Blender scene.
 
         Warning:
             No nested collections are supported at the moment!
         """
-        object_name = container["objectName"]
-        asset_group = bpy.data.objects.get(object_name)
+        def _get_datablocks(container):
+            asset_group = bpy.data.objects.get(container["objectName"])
+            if not asset_group:
+                return set()
+            return self._get_datablocks(asset_group) | {asset_group}
 
-        if not asset_group:
-            return False
-
-        self._remove(asset_group, remove_asset_group=True)
-
-        return True
+        return self.remove_datablocks_batch(containers, _get_datablocks)
