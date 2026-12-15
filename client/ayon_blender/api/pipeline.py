@@ -114,7 +114,7 @@ class BlenderHost(HostBase, IWorkfileHost, IPublishHost, ILoadHost):
         try:
             yield
         finally:
-            bpy.ops.ed.undo_push(message="AYON load")
+            _undo_push("AYON load")
 
     def get_workfile_extensions(self) -> List[str]:
         """Override get_workfile_extensions method from IWorkfileHost.
@@ -858,6 +858,24 @@ def containerise_existing(
     add_to_ayon_container(container)
 
     return container
+
+
+def _undo_push(message: str):
+    """Push an undo step, also when the context has no window.
+
+    'undo_push' needs a window, which e.g. a timer that opened a file has
+        no longer in its context. A failed push is logged, it must not fail
+        the finished operation.
+    """
+    override = {}
+    windows = bpy.context.window_manager.windows
+    if bpy.context.window is None and windows:
+        override["window"] = windows[0]
+    try:
+        with bpy.context.temp_override(**override):
+            bpy.ops.ed.undo_push(message=message)
+    except RuntimeError:
+        log.warning("Failed to push undo step '%s'", message, exc_info=True)
 
 
 class ContainerData(dict):
