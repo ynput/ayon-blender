@@ -17,7 +17,6 @@ from ayon_core.host import (
     ILoadHost
 )
 from ayon_core.pipeline import (
-    schema,
     register_loader_plugin_path,
     register_creator_plugin_path,
     register_inventory_action_path,
@@ -76,6 +75,16 @@ ORIGINAL_EXCEPTHOOK = sys.excepthook
 
 
 log = Logger.get_logger(__name__)
+
+CONTAINER_REQUIRED_KEYS = (
+    "schema",
+    "id",
+    "name",
+    "namespace",
+    "loader",
+    "representation",
+)
+
 _is_opening_workfile_template = False
 _build_template_timers: Dict[bool, Callable] = {}
 
@@ -845,15 +854,17 @@ def containerise_existing(
 
 
 def parse_container(container: bpy.types.Collection,
-                    validate: bool = True) -> Dict:
+                    validate: bool = True) -> Optional[Dict]:
     """Return the container node's full container data.
 
     Args:
         container: A container node name.
-        validate: turn the validation for the container on or off
+        validate: Check that the container data contain all required
+            keys.
 
     Returns:
-        The container schema data for this container node.
+        Optional[Dict]: The container data for this container node, or
+            None if validation is enabled and required keys are missing.
 
     """
 
@@ -864,7 +875,13 @@ def parse_container(container: bpy.types.Collection,
     data["node"] = container  # store parsed object for easy access in loader
 
     if validate:
-        schema.validate(data)
+        missing = [key for key in CONTAINER_REQUIRED_KEYS if key not in data]
+        if missing:
+            log.warning(
+                "Container '%s' is missing required keys %s, skipping.",
+                container.name, ", ".join(missing)
+            )
+            return None
 
     return data
 
@@ -886,7 +903,9 @@ def ls() -> Iterator:
         for datablock in datablocks:
             ayon_prop = get_ayon_property(datablock)
             if ayon_prop.get("id") in container_ids:
-                yield parse_container(datablock)
+                container = parse_container(datablock)
+                if container:
+                    yield container
 
     # Compositor nodes are not in `bpy.data`.
     node_tree = lib.get_scene_node_tree()
@@ -905,7 +924,9 @@ def ls() -> Iterator:
             if ayon_prop.get("id") not in container_ids:
                 continue
 
-            yield parse_container(node)
+            container = parse_container(node)
+            if container:
+                yield container
 
     # Shader nodes are not available in a way that `lib.lsattr` can find.
     for material in bpy.data.materials:
@@ -921,7 +942,9 @@ def ls() -> Iterator:
             if ayon_shader_node.get("id") not in container_ids:
                 continue
 
-            yield parse_container(shader_node)
+            container = parse_container(shader_node)
+            if container:
+                yield container
 
 
 def publish():
