@@ -549,8 +549,8 @@ class Checker:
             [(container, contexts[1])]
         )
         expect_success(result, "Update")
-        # Reloading the library replaces the action datablock
-        container = list(self.load_context().get_containers().values())[0]
+        # Reloading the library replaces the action datablock, the
+        #   container must hold the new one
         frames = container["action"].frame_range[1]
         expect(frames == 20, f"Action not reloaded, ends at {frames}")
 
