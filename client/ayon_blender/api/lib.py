@@ -992,16 +992,21 @@ def has_users(cache: bpy.types.CacheFile) -> bool:  # noqa: F811
     return bool(bpy.data.user_map(subset={cache})[cache])
 
 
-def create_animation_instance(rig: Union[bpy.types.Collection, bpy.types.Object]):
+def create_animation_instance(
+    rig: Union[bpy.types.Collection, bpy.types.Object],
+    create_context: Optional[CreateContext] = None,
+):
     """Create animation instances for the given rigs.
 
     Args:
         rig (Union[bpy.types.Collection, bpy.types.Object]): Rig to create
         animation instances for.
+        create_context (Optional[CreateContext]): Create context to use,
+            a new one is created when not passed.
     """
     creator_identifier = "io.ayon.creators.blender.animation"
-    host = registered_host()
-    create_context = CreateContext(host)
+    if create_context is None:
+        create_context = CreateContext(registered_host())
 
     create_context.create(
         creator_identifier=creator_identifier,

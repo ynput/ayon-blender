@@ -1,3 +1,5 @@
+import contextlib
+import copy
 import os
 import sys
 import traceback
@@ -18,11 +20,9 @@ from ayon_core.host import (
 )
 from ayon_core.pipeline import (
     schema,
-    register_loader_plugin_path,
     register_creator_plugin_path,
     register_inventory_action_path,
     register_workfile_build_plugin_path,
-    deregister_loader_plugin_path,
     deregister_creator_plugin_path,
     deregister_workfile_build_plugin_path,
     deregister_inventory_action_path,
@@ -32,6 +32,10 @@ from ayon_core.pipeline import (
 )
 from ayon_core.pipeline.context_tools import (
     get_current_task_entity
+)
+from ayon_core.pipeline.load import (
+    deregister_load_plugin_path,
+    register_load_plugin_path,
 )
 from ayon_core.lib import (
     Logger,
@@ -99,6 +103,18 @@ class BlenderHost(HostBase, IWorkfileHost, IPublishHost, ILoadHost):
     def get_containers(self) -> Iterator:
         """List containers from active Blender scene."""
         return ls()
+
+    @contextlib.contextmanager
+    def load_operation(self):
+        """Make each load operation one undo step.
+
+        Python changes to the scene are not undo steps by themselves, they
+            would be undone together with the next step of the user.
+        """
+        try:
+            yield
+        finally:
+            bpy.ops.ed.undo_push(message="AYON load")
 
     def get_workfile_extensions(self) -> List[str]:
         """Override get_workfile_extensions method from IWorkfileHost.
@@ -196,7 +212,7 @@ def install():
     pyblish.api.register_host("blender")
     pyblish.api.register_plugin_path(str(PUBLISH_PATH))
 
-    register_loader_plugin_path(str(LOAD_PATH))
+    register_load_plugin_path(str(LOAD_PATH))
     register_creator_plugin_path(str(CREATE_PATH))
     register_inventory_action_path(str(INVENTORY_ACTION_PATH))
     register_workfile_build_plugin_path(str(WORKFILE_BUILD_PATH))
@@ -228,7 +244,7 @@ def uninstall():
     pyblish.api.deregister_host("blender")
     pyblish.api.deregister_plugin_path(str(PUBLISH_PATH))
 
-    deregister_loader_plugin_path(str(LOAD_PATH))
+    deregister_load_plugin_path(str(LOAD_PATH))
     deregister_creator_plugin_path(str(CREATE_PATH))
     deregister_inventory_action_path(str(INVENTORY_ACTION_PATH))
     deregister_workfile_build_plugin_path(str(WORKFILE_BUILD_PATH))
@@ -844,6 +860,36 @@ def containerise_existing(
     return container
 
 
+class ContainerData(dict):
+    """Container data listed by 'ls'.
+
+    Values can be Blender data, like the container 'node' or datablocks
+    stored in the container metadata. Blender data can't be copied, so a
+    deep copy keeps it by reference and converts ID properties to plain
+    values. Load plugins deep copy container data, see 'ContainerItem'.
+    """
+    def __deepcopy__(self, memo):
+        return ContainerData(_copy_container_value(dict(self), memo))
+
+
+def _copy_container_value(value, memo):
+    if isinstance(value, bpy.types.bpy_struct):
+        return value
+    if hasattr(value, "to_dict"):
+        value = value.to_dict()
+    elif hasattr(value, "to_list"):
+        value = value.to_list()
+
+    if isinstance(value, dict):
+        return {
+            key: _copy_container_value(item, memo)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_copy_container_value(item, memo) for item in value]
+    return copy.deepcopy(value, memo)
+
+
 def parse_container(container: bpy.types.Collection,
                     validate: bool = True) -> Dict:
     """Return the container node's full container data.
@@ -857,7 +903,7 @@ def parse_container(container: bpy.types.Collection,
 
     """
 
-    data = lib.read(container)
+    data = ContainerData(lib.read(container))
 
     # Append transient data
     data["objectName"] = container.name

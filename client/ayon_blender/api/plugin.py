@@ -1,9 +1,11 @@
 """Shared functionality for pipeline plugins for Blender."""
+from __future__ import annotations
 
 import contextlib
 import itertools
+import os
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Callable, Dict, Iterable, List, Optional
 
 import pyblish.api
 import bpy
@@ -15,6 +17,14 @@ from ayon_core.pipeline import (
     AYON_INSTANCE_ID,
     AVALON_INSTANCE_ID,
 )
+from ayon_core.pipeline.create import CreateContext
+from ayon_core.pipeline.load import (
+    ContainerItem,
+    LoadError,
+    LoadItemResult,
+    LoadPlugin,
+    RepresentationContext,
+)
 from ayon_core.pipeline.publish import Extractor
 from ayon_core.lib import BoolDef
 
@@ -22,6 +32,8 @@ from .pipeline import (
     get_ayon_property,
     convert_avalon_instances,
     get_ayon_container,
+    containerise,
+    parse_container,
 )
 from .constants import (
     AYON_INSTANCES,
@@ -773,3 +785,114 @@ class BlenderLoader(LoaderPlugin):
     def switch(self, container, context):
         # Support switch in scene inventory
         self.update(container, context)
+
+
+class BlenderLoadPlugin(LoadPlugin):
+    """Base class for Blender load plugins.
+
+    'BlenderHost.get_containers' lists the scene once for all plugins.
+        Each operation is one undo step, see 'BlenderHost.load_operation'.
+    """
+    skip_discovery = True
+    settings_category = "blender"
+    icon = {"type": "awesome-font", "name": "code-fork", "color": "orange"}
+
+    def get_filepath(self, context: RepresentationContext) -> str:
+        """Path of the representation, which must exist."""
+        path = self.filepath_from_context(context)
+        if not os.path.exists(path):
+            raise LoadError(f"{path} doesn't exist.")
+        return path
+
+    def get_container_names(
+        self, context: RepresentationContext
+    ) -> tuple[str, str]:
+        """Namespace and group name of a new container.
+
+        Both are unique among the containers in the scene.
+
+        Returns:
+            tuple[str, str]: Namespace and group name.
+
+        """
+        folder_name = context.folder_entity["name"]
+        product_name = context.product_name
+        unique_number = get_unique_number(folder_name, product_name)
+        namespace = f"{folder_name}_{unique_number}"
+        group_name = prepare_scene_name(
+            folder_name, product_name, unique_number
+        )
+        return namespace, group_name
+
+    def get_create_context(self) -> CreateContext:
+        """CreateContext shared by the plugins of the current operation.
+
+        Creating one discovers all creators and publish plugins, so it is
+            created once per operation, e.g. for animation instances of
+            rigs.
+        """
+        data = self.load_context.operation_shared_data
+        create_context = data.get("create_context")
+        if create_context is None:
+            create_context = CreateContext(self.load_context.host)
+            data["create_context"] = create_context
+        return create_context
+
+    def container_from_node(self, node) -> Optional[ContainerItem]:
+        """Container of a node with container metadata."""
+        return self.load_context.container_from_host_record(
+            parse_container(node)
+        )
+
+    def containerise(
+        self,
+        context: RepresentationContext,
+        name: str,
+        namespace: str,
+        nodes: List,
+        suffix: str = "CON",
+    ) -> ContainerItem:
+        """Bundle nodes into a container collection of this plugin."""
+        node = containerise(
+            name=name,
+            namespace=namespace,
+            nodes=nodes,
+            context=context.to_legacy_dict(),
+            loader=self.identifier,
+            suffix=suffix,
+        )
+        return self.container_from_node(node)
+
+    def remove_datablocks_batch(
+        self,
+        containers: list[ContainerItem],
+        get_datablocks: Callable[[ContainerItem], Iterable[bpy.types.ID]],
+    ) -> list[LoadItemResult]:
+        """Remove the datablocks of containers at once.
+
+        Blender scans the whole file to clear the usages of removed
+            datablocks, once for each 'bpy.data.batch_remove' call.
+
+        Args:
+            containers (list[ContainerItem]): Containers to remove.
+            get_datablocks (Callable): Datablocks to remove for a container.
+
+        Returns:
+            list[LoadItemResult]: Result per container.
+
+        """
+        results = []
+        datablocks = set()
+        for container in containers:
+            try:
+                datablocks.update(get_datablocks(container))
+            except Exception as exc:
+                self.log.warning("Remove failed", exc_info=True)
+                results.append(LoadItemResult.from_exception(container, exc))
+                continue
+            results.append(LoadItemResult(container))
+
+        datablocks.discard(None)
+        if datablocks:
+            bpy.data.batch_remove(datablocks)
+        return results
