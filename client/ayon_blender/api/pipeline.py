@@ -1,5 +1,4 @@
 import contextlib
-import copy
 import os
 import sys
 import traceback
@@ -878,36 +877,6 @@ def _undo_push(message: str):
         log.warning("Failed to push undo step '%s'", message, exc_info=True)
 
 
-class ContainerData(dict):
-    """Container data listed by 'ls'.
-
-    Values can be Blender data, like the container 'node' or datablocks
-    stored in the container metadata. Blender data can't be copied, so a
-    deep copy keeps it by reference and converts ID properties to plain
-    values. Load plugins deep copy container data, see 'ContainerItem'.
-    """
-    def __deepcopy__(self, memo):
-        return ContainerData(_copy_container_value(dict(self), memo))
-
-
-def _copy_container_value(value, memo):
-    if isinstance(value, bpy.types.bpy_struct):
-        return value
-    if hasattr(value, "to_dict"):
-        value = value.to_dict()
-    elif hasattr(value, "to_list"):
-        value = value.to_list()
-
-    if isinstance(value, dict):
-        return {
-            key: _copy_container_value(item, memo)
-            for key, item in value.items()
-        }
-    if isinstance(value, (list, tuple)):
-        return [_copy_container_value(item, memo) for item in value]
-    return copy.deepcopy(value, memo)
-
-
 def parse_container(container: bpy.types.Collection,
                     validate: bool = True) -> Dict:
     """Return the container node's full container data.
@@ -921,7 +890,7 @@ def parse_container(container: bpy.types.Collection,
 
     """
 
-    data = ContainerData(lib.read(container))
+    data = lib.read(container)
 
     # Append transient data
     data["objectName"] = container.name
