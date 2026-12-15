@@ -1,10 +1,15 @@
 from __future__ import annotations
-from typing import Optional
 from pathlib import Path
 
 import bpy
 
 from ayon_core.pipeline import AYON_CONTAINER_ID
+from ayon_core.pipeline.load import (
+    ContainerItem,
+    LoadItem,
+    LoadItemResult,
+    RepresentationContext,
+)
 from ayon_blender.api import plugin
 from ayon_blender.api.lib import (
     imprint,
@@ -93,17 +98,14 @@ def _get_container_datablocks(asset_group, members) -> set:
     return datablocks
 
 
-class BlendLoader(plugin.BlenderLoader):
+class BlendLoader(plugin.BlenderLoadPlugin):
     """Load assets from a .blend file."""
 
     product_base_types = {"model", "rig", "layout", "camera", "animation"}
-    product_types = product_base_types
     representations = {"*"}
     extensions = {"blend"}
 
     label = "Append Blend"
-    icon = "code-fork"
-    color = "orange"
 
     # From settings
     create_animation_instance_on_load = True
@@ -147,7 +149,7 @@ class BlendLoader(plugin.BlenderLoader):
 
         return parent_containers
 
-    def _post_process_layout(self, container, asset, representation):
+    def _post_process_layout(self, container):
 
         rigs = [
             obj for obj in container.children_recursive
@@ -161,7 +163,7 @@ class BlendLoader(plugin.BlenderLoader):
             return
         # Create animation instances for each rig
         for rig in rigs:
-            create_animation_instance(rig)
+            create_animation_instance(rig, self.get_create_context())
 
     def _process_data(self, libpath, group_name):
         # Append all the data from the .blend file
@@ -206,77 +208,52 @@ class BlendLoader(plugin.BlenderLoader):
 
         return container, members
 
-    def process_asset(
-        self, context: dict, name: str, namespace: Optional[str] = None,
-        options: Optional[dict] = None
-    ) -> Optional[list]:
-        """
-        Arguments:
-            name: Use pre-defined name
-            namespace: Use pre-defined namespace
-            context: Full parenthood of representation to load
-            options: Additional settings dictionary
-        """
-        libpath = self.filepath_from_context(context)
-        folder_name = context["folder"]["name"]
-        product_entity = context["product"]
-        product_name = product_entity["name"]
-
-        product_base_type = product_entity.get("productBaseType")
-        if not product_base_type:
-            product_base_type = product_entity.get("productType")
-            if not product_base_type:
-                product_base_type = "model"
-
-        representation = context["representation"]["id"]
+    def load(self, item: LoadItem) -> list[ContainerItem]:
+        context = item.context
+        libpath = self.get_filepath(context)
+        folder_name = context.folder_entity["name"]
+        product_name = context.product_name
+        product_base_type = context.product_base_type or "model"
 
         asset_name = plugin.prepare_scene_name(folder_name, product_name)
-        unique_number = plugin.get_unique_number(folder_name, product_name)
-        group_name = plugin.prepare_scene_name(
-            folder_name, product_name, unique_number
-        )
-        namespace = namespace or f"{folder_name}_{unique_number}"
+        namespace, group_name = self.get_container_names(context)
 
         container, members = self._process_data(libpath, group_name)
 
         if self.create_animation_instance_on_load:
             if product_base_type == "layout":
-                self._post_process_layout(container, folder_name, representation)
+                self._post_process_layout(container)
 
             if product_base_type == "rig":
-                create_animation_instance(container)
+                create_animation_instance(
+                    container, self.get_create_context()
+                )
 
         add_to_ayon_container(container)
 
         data = {
             "schema": "ayon:container-3.0",
             "id": AYON_CONTAINER_ID,
-            "name": name,
-            "namespace": namespace or '',
-            "loader": str(self.__class__.__name__),
-            "representation": context["representation"]["id"],
+            "name": product_name,
+            "namespace": namespace,
+            "loader": self.identifier,
+            "representation": context.representation_id,
             "libpath": libpath,
             "asset_name": asset_name,
             "objectName": group_name,
             "members": members,
-            "project_name": context["project"]["name"],
+            "project_name": context.project_name,
         }
 
         container[AYON_PROPERTY] = data
+        return [self.container_from_node(container)]
 
-        objects = [
-            obj for obj in bpy.data.objects
-            if obj.name.startswith(f"{group_name}:")
-        ]
-
-        self[:] = objects
-        return objects
-
-    def exec_update(self, container: dict, context: dict):
+    def update(
+        self, container: ContainerItem, context: RepresentationContext
+    ) -> None:
         """
         Update the loaded asset.
         """
-        repre_entity = context["representation"]
         group_name = container["objectName"]
         asset_group = bpy.data.objects.get(group_name)
         libpath = Path(self.filepath_from_context(context)).as_posix()
@@ -302,7 +279,7 @@ class BlendLoader(plugin.BlenderLoader):
             if obj.animation_data.action not in old_members:
                 actions[obj.name] = obj.animation_data.action
 
-        self.exec_remove(container)
+        bpy.data.batch_remove(self._get_remove_datablocks(container))
 
         asset_group, members = self._process_data(libpath, group_name)
 
@@ -326,9 +303,9 @@ class BlendLoader(plugin.BlenderLoader):
 
         new_data = {
             "libpath": libpath,
-            "representation": repre_entity["id"],
+            "representation": context.representation_id,
             "members": members,
-            "project_name": context["project"]["name"],
+            "project_name": context.project_name,
         }
 
         imprint(asset_group, new_data)
@@ -348,16 +325,25 @@ class BlendLoader(plugin.BlenderLoader):
         for parent_container in parent_containers:
             parent_members = parent_container[AYON_PROPERTY].get("members", [])
             parent_members = (
-                parent_members.tolist() 
-                if not isinstance(parent_members, list) 
+                parent_members.tolist()
+                if not isinstance(parent_members, list)
                 else parent_members
             )
             parent_container[AYON_PROPERTY]["members"] = (
                 parent_members + members)
 
-    def exec_remove(self, container: dict) -> bool:
-        """
-        Remove an existing container from a Blender scene.
+    def remove_batch(
+        self, containers: list[ContainerItem]
+    ) -> list[LoadItemResult]:
+        """Remove containers from the Blender scene."""
+        return self.remove_datablocks_batch(
+            containers, self._get_remove_datablocks
+        )
+
+    def _get_remove_datablocks(self, container: ContainerItem) -> set:
+        """Datablocks to remove for a container.
+
+        The members are removed from the parent containers.
         """
         group_name = container["objectName"]
         asset_group = bpy.data.objects.get(group_name)
@@ -366,15 +352,22 @@ class BlendLoader(plugin.BlenderLoader):
                 "Can't remove container '%s', it is not in the scene.",
                 group_name
             )
-            return False
+            return set()
 
         members = set(asset_group.get(AYON_PROPERTY).get("members", []))
 
         # Also remove the animation instances that were created for this
         # container (e.g. when loading a rig or layout).
-        removed_animation_instances = self._remove_animation_instances(
+        animation_instances = _get_animation_instances(
             _get_container_datablocks(asset_group, members)
         )
+        if animation_instances:
+            self.log.debug(
+                "Removing animation instances: %s",
+                ", ".join(
+                    sorted(collection.name for collection in animation_instances)
+                )
+            )
 
         # We need to update all the parent container members
         parent_containers = self.get_all_container_parents(asset_group)
@@ -385,24 +378,6 @@ class BlendLoader(plugin.BlenderLoader):
                 parent.get(AYON_PROPERTY).get("members", [])))
 
         members.discard(None)
-        # Animation instances are not container members, but make sure they
-        # are not removed twice if they happen to be part of the members.
-        members.difference_update(removed_animation_instances)
+        members.update(animation_instances)
         members.add(asset_group)
-        bpy.data.batch_remove(members)
-        return True
-
-    def _remove_animation_instances(self, datablocks) -> set:
-        """Remove the animation instances that use the container's datablocks."""
-        animation_instances = _get_animation_instances(datablocks)
-        if not animation_instances:
-            return set()
-
-        self.log.debug(
-            "Removing animation instances: %s",
-            ", ".join(
-                sorted(collection.name for collection in animation_instances)
-            )
-        )
-        bpy.data.batch_remove(animation_instances)
-        return animation_instances
+        return members

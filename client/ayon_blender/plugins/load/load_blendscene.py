@@ -1,10 +1,15 @@
 from __future__ import annotations
-from typing import Optional
 from pathlib import Path
 
 import bpy
 
 from ayon_core.pipeline import AYON_CONTAINER_ID
+from ayon_core.pipeline.load import (
+    ContainerItem,
+    LoadItem,
+    LoadItemResult,
+    RepresentationContext,
+)
 from ayon_blender.api import plugin
 from ayon_blender.api.lib import (
     imprint,
@@ -20,17 +25,14 @@ from ayon_blender.api.pipeline import (
 )
 
 
-class BlendSceneLoader(plugin.BlenderLoader):
+class BlendSceneLoader(plugin.BlenderLoadPlugin):
     """Load assets from a .blend file."""
 
     product_base_types = {"blendScene"}
-    product_types = product_base_types
     representations = {"*"}
     extensions = {"blend"}
 
     label = "Append Blend"
-    icon = "code-fork"
-    color = "orange"
 
     @staticmethod
     def _get_asset_container(collections):
@@ -87,27 +89,14 @@ class BlendSceneLoader(plugin.BlenderLoader):
 
         return container, members
 
-    def process_asset(
-        self, context: dict, name: str, namespace: Optional[str] = None,
-        options: Optional[dict] = None
-    ) -> Optional[list]:
-        """
-        Arguments:
-            name: Use pre-defined name
-            namespace: Use pre-defined namespace
-            context: Full parenthood of representation to load
-            options: Additional settings dictionary
-        """
-        libpath = self.filepath_from_context(context)
-        folder_name = context["folder"]["name"]
-        product_name = context["product"]["name"]
+    def load(self, item: LoadItem) -> list[ContainerItem]:
+        context = item.context
+        libpath = self.get_filepath(context)
+        folder_name = context.folder_entity["name"]
+        product_name = context.product_name
 
         asset_name = plugin.prepare_scene_name(folder_name, product_name)
-        unique_number = plugin.get_unique_number(folder_name, product_name)
-        group_name = plugin.prepare_scene_name(
-            folder_name, product_name, unique_number
-        )
-        namespace = namespace or f"{folder_name}_{unique_number}"
+        namespace, group_name = self.get_container_names(context)
 
         container, members = self._process_data(
             libpath, group_name
@@ -118,32 +107,26 @@ class BlendSceneLoader(plugin.BlenderLoader):
         data = {
             "schema": "ayon:container-3.0",
             "id": AYON_CONTAINER_ID,
-            "name": name,
-            "namespace": namespace or '',
-            "loader": str(self.__class__.__name__),
-            "representation": context["representation"]["id"],
+            "name": product_name,
+            "namespace": namespace,
+            "loader": self.identifier,
+            "representation": context.representation_id,
             "libpath": libpath,
             "asset_name": asset_name,
             "objectName": group_name,
             "members": members,
-            "project_name": context["project"]["name"],
+            "project_name": context.project_name,
         }
 
         container[AYON_PROPERTY] = data
+        return [self.container_from_node(container)]
 
-        objects = [
-            obj for obj in bpy.data.objects
-            if obj.name.startswith(f"{group_name}:")
-        ]
-
-        self[:] = objects
-        return objects
-
-    def exec_update(self, container: dict, context: dict):
+    def update(
+        self, container: ContainerItem, context: RepresentationContext
+    ) -> None:
         """
         Update the loaded asset.
         """
-        repre_entity = context["representation"]
         group_name = container["objectName"]
         asset_group = bpy.data.collections.get(group_name)
         libpath = Path(self.filepath_from_context(context)).as_posix()
@@ -176,7 +159,7 @@ class BlendSceneLoader(plugin.BlenderLoader):
 
         old_data = dict(asset_group.get(AYON_PROPERTY))
 
-        self.exec_remove(container)
+        bpy.data.batch_remove(self._get_remove_datablocks(container))
 
         asset_group, members = self._process_data(
             libpath, group_name
@@ -203,23 +186,28 @@ class BlendSceneLoader(plugin.BlenderLoader):
 
         new_data = {
             "libpath": libpath,
-            "representation": repre_entity["id"],
+            "representation": context.representation_id,
             "members": members,
-            "project_name": context["project"]["name"],
+            "project_name": context.project_name,
         }
 
         imprint(asset_group, new_data)
         if bpy.context.scene.collection not in loaded_collections:
             bpy.context.scene.collection.children.unlink(asset_group)
 
-    def exec_remove(self, container: dict) -> bool:
-        """
-        Remove an existing container from a Blender scene.
-        """
+    def remove_batch(
+        self, containers: list[ContainerItem]
+    ) -> list[LoadItemResult]:
+        """Remove containers from the Blender scene."""
+        return self.remove_datablocks_batch(
+            containers, self._get_remove_datablocks
+        )
+
+    def _get_remove_datablocks(self, container: ContainerItem) -> set:
         group_name = container["objectName"]
         asset_group = bpy.data.collections.get(group_name)
 
         members = set(asset_group.get(AYON_PROPERTY).get("members", []))
         members.discard(None)
         members.add(asset_group)
-        bpy.data.batch_remove(members)
+        return members
