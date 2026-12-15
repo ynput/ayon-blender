@@ -1,11 +1,18 @@
+from __future__ import annotations
+
 import bpy
 
+from ayon_core.pipeline.load import (
+    ContainerItem,
+    LoadItem,
+    RepresentationContext,
+)
 from ayon_blender.api import plugin
 
 
-def append_workfile(context, fname, do_import):
-    folder_name = context["folder"]["name"]
-    product_name = context["product"]["name"]
+def append_workfile(context: RepresentationContext, fname, do_import):
+    folder_name = context.folder_entity["name"]
+    product_name = context.product_name
 
     group_name = plugin.prepare_scene_name(folder_name, product_name)
 
@@ -34,7 +41,7 @@ def append_workfile(context, fname, do_import):
                 collection.children.link(coll)
 
 
-class AppendBlendLoader(plugin.BlenderLoader):
+class AppendBlendLoader(plugin.BlenderLoadPlugin):
     """Append workfile in Blender (unmanaged)
 
     Warning:
@@ -44,18 +51,18 @@ class AppendBlendLoader(plugin.BlenderLoader):
     """
 
     product_base_types = {"workfile"}
-    product_types = product_base_types
     representations = {"*"}
     extensions = {"blend"}
 
     label = "Append Workfile"
     order = 9
-    icon = "arrow-circle-down"
-    color = "#775555"
+    icon = {
+        "type": "awesome-font", "name": "arrow-circle-down", "color": "#775555"
+    }
 
-    def load(self, context, name=None, namespace=None, data=None):
-        path = self.filepath_from_context(context)
-        append_workfile(context, path, False)
+    def load(self, item: LoadItem) -> list[ContainerItem]:
+        path = self.filepath_from_context(item.context)
+        append_workfile(item.context, path, False)
 
         # We do not containerize imported content, it remains unmanaged
-        return
+        return []

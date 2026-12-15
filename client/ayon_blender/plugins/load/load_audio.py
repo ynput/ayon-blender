@@ -1,12 +1,18 @@
 """Load audio in Blender."""
+from __future__ import annotations
 
 from pathlib import Path
 from pprint import pformat
-from typing import Dict, List, Optional
+from typing import Optional
 
 import bpy
 
 from ayon_core.pipeline import AYON_CONTAINER_ID
+from ayon_core.pipeline.load import (
+    ContainerItem,
+    LoadItem,
+    RepresentationContext,
+)
 from ayon_blender.api import plugin
 from ayon_blender.api.constants import AYON_PROPERTY
 from ayon_blender.api.pipeline import add_to_ayon_container
@@ -39,12 +45,12 @@ def get_sequencer_scene() -> bpy.types.Scene:
     return workspace.sequencer_scene
 
 
-def get_version_frame_start(context: dict) -> Optional[int]:
+def get_version_frame_start(context: RepresentationContext) -> Optional[int]:
     """Return the start frame, including handles, of the version to load.
 
     Returns None if the version has no frame range data.
     """
-    version_attrib = context["version"]["attrib"]
+    version_attrib = context.version_entity["attrib"]
     frame_start = version_attrib.get("frameStart")
     if frame_start is None:
         return None
@@ -72,39 +78,24 @@ def remove_sound_strip(strip):
         bpy.data.sounds.remove(sound)
 
 
-class AudioLoader(plugin.BlenderLoader):
+class AudioLoader(plugin.BlenderLoadPlugin):
     """Load audio in Blender."""
 
     product_base_types = {"audio"}
-    product_types = product_base_types
     representations = {"*"}
     extensions = {"wav"}
 
     label = "Load Audio"
-    icon = "volume-up"
-    color = "orange"
+    icon = {"type": "awesome-font", "name": "volume-up", "color": "orange"}
 
-    def process_asset(
-        self, context: dict, name: str, namespace: Optional[str] = None,
-        options: Optional[Dict] = None
-    ) -> Optional[List]:
-        """
-        Arguments:
-            name: Use pre-defined name
-            namespace: Use pre-defined namespace
-            context: Full parenthood of representation to load
-            options: Additional settings dictionary
-        """
-        libpath = self.filepath_from_context(context)
-        folder_name = context["folder"]["name"]
-        product_name = context["product"]["name"]
+    def load(self, item: LoadItem) -> list[ContainerItem]:
+        context = item.context
+        libpath = self.get_filepath(context)
+        folder_name = context.folder_entity["name"]
+        product_name = context.product_name
 
         asset_name = plugin.prepare_scene_name(folder_name, product_name)
-        unique_number = plugin.get_unique_number(folder_name, product_name)
-        group_name = plugin.prepare_scene_name(
-            folder_name, product_name, unique_number
-        )
-        namespace = namespace or f"{folder_name}_{unique_number}"
+        namespace, group_name = self.get_container_names(context)
 
         asset_group = bpy.data.objects.new(group_name, object_data=None)
         add_to_ayon_container(asset_group)
@@ -140,38 +131,35 @@ class AudioLoader(plugin.BlenderLoader):
         asset_group[AYON_PROPERTY] = {
             "schema": "ayon:container-3.0",
             "id": AYON_CONTAINER_ID,
-            "name": name,
-            "namespace": namespace or '',
-            "loader": str(self.__class__.__name__),
-            "representation": context["representation"]["id"],
+            "name": product_name,
+            "namespace": namespace,
+            "loader": self.identifier,
+            "representation": context.representation_id,
             "libpath": libpath,
             "asset_name": asset_name,
             "objectName": group_name,
             "audio": audio,
-            "project_name": context["project"]["name"],
+            "project_name": context.project_name,
         }
+        return [self.container_from_node(asset_group)]
 
-        objects = []
-        self[:] = objects
-        return [objects]
-
-    def exec_update(self, container: Dict, context: Dict):
+    def update(
+        self, container: ContainerItem, context: RepresentationContext
+    ) -> None:
         """Update an audio strip in the sequence editor.
 
         Arguments:
-            container (ayon:container-1.0): Container to update,
-                from `host.ls()`.
-            representation (ayon:representation-1.0): Representation to
-                update, from `host.ls()`.
+            container (ContainerItem): Container to update.
+            context (RepresentationContext): Representation to update to.
         """
-        repre_entity = context["representation"]
+        repre_entity = context.representation_entity
         object_name = container["objectName"]
         asset_group = bpy.data.objects.get(object_name)
         libpath = Path(self.filepath_from_context(context))
 
         self.log.info(
             "Container: %s\nRepresentation: %s",
-            pformat(container, indent=2),
+            pformat(container.scene_data, indent=2),
             pformat(repre_entity, indent=2),
         )
 
@@ -243,23 +231,19 @@ class AudioLoader(plugin.BlenderLoader):
         metadata["libpath"] = str(libpath)
         metadata["representation"] = repre_entity["id"]
         metadata["audio"] = new_audio
-        metadata["project_name"] = context["project"]["name"]
+        metadata["project_name"] = context.project_name
 
-    def exec_remove(self, container: Dict) -> bool:
+    def remove(self, container: ContainerItem) -> None:
         """Remove an audio strip from the sequence editor and the container.
 
         Arguments:
-            container (ayon:container-1.0): Container to remove,
-                from `host.ls()`.
-
-        Returns:
-            bool: Whether the container was deleted.
+            container (ContainerItem): Container to remove.
         """
         object_name = container["objectName"]
         asset_group = bpy.data.objects.get(object_name)
 
         if not asset_group:
-            return False
+            return
 
         audio = container["audio"]
 
@@ -285,5 +269,3 @@ class AudioLoader(plugin.BlenderLoader):
         window_manager.windows[-1].screen.areas[0].type = old_type
 
         bpy.data.objects.remove(asset_group)
-
-        return True
