@@ -105,8 +105,8 @@ class BlenderHost(HostBase, IWorkfileHost, IPublishHost, ILoadHost):
         return ls()
 
     @contextlib.contextmanager
-    def load_operation(self):
-        """Make each load operation one undo step.
+    def load_operation(self, operation: str):
+        """Make each load operation one undo step, named after it.
 
         Python changes to the scene are not undo steps by themselves, they
             would be undone together with the next step of the user.
@@ -114,7 +114,7 @@ class BlenderHost(HostBase, IWorkfileHost, IPublishHost, ILoadHost):
         try:
             yield
         finally:
-            _undo_push("AYON load")
+            _undo_push(f"AYON {operation}")
 
     def get_workfile_extensions(self) -> List[str]:
         """Override get_workfile_extensions method from IWorkfileHost.
