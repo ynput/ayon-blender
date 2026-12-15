@@ -207,11 +207,24 @@ class Checker:
                 containers, int(target.version_entity["version"])
             )
             expect_success(result, "Update")
-            # The scene metadata points to the new representation
-            load_context = self.load_context()
+            # The load context lists containers an update replaced
             containers = list(load_context.get_containers().values())
             expect(
                 [c.representation_id for c in containers]
+                == [target.representation_id],
+                "Updated container doesn't have the new representation"
+            )
+            for container in containers:
+                try:
+                    container["node"].name
+                except ReferenceError:
+                    raise CheckFailed(
+                        f"Updated container '{container.id}' holds a"
+                        " removed node"
+                    )
+            # The scene metadata points to the new representation
+            expect(
+                [r["representation"] for r in scene_records()]
                 == [target.representation_id],
                 "Updated container doesn't store the new representation"
             )
@@ -296,8 +309,7 @@ class Checker:
     def check_look_merge(self):
         """Updating a look to a loaded library merges the containers.
 
-        The plugin removes the updated container during its update, the
-            update result can't tell the load context about it.
+        The update returns the container it merged into.
         """
         from ayon_core.pipeline.load import LoadItem
 
@@ -307,7 +319,7 @@ class Checker:
             "BlendLookLoader", [LoadItem(context) for context in contexts]
         )
         expect_success(result, "Load")
-        old_container = result.containers[0]
+        old_container, other_container = result.containers
         result = load_context.change_representations(
             [(old_container, contexts[1])]
         )
@@ -318,16 +330,14 @@ class Checker:
             )
         expect_success(result, "Update")
         expect(len(scene_records()) == 1, "Containers weren't merged")
-        listed = len(load_context.get_containers())
+        expect(result.containers == [other_container],
+               "Update didn't return the container it merged into")
+        expect(len(load_context.get_containers()) == 1,
+               "Load context lists the merged container")
         result = load_context.remove_containers(
-            list(self.load_context().get_containers().values())
+            list(load_context.get_containers().values())
         )
         expect_success(result, "Remove")
-        if listed != 1:
-            return (
-                f"load context still lists {listed} containers after the"
-                " merge"
-            )
         return ""
 
     def check_image_compositor(self):
@@ -374,6 +384,34 @@ class Checker:
         expect(not scene_records(), "Containers left after remove")
         bpy.data.materials.remove(material)
         return self.compare_clean(baseline)
+
+    def check_image_shader_materials(self):
+        """Image nodes of the same name in two materials are two containers.
+        """
+        from ayon_core.pipeline.load import LoadItem
+
+        context = self.contexts("imagefooBar", "exr", "/apps/nuke")[0]
+        load_context = self.load_context()
+        for location in (0, 3):
+            bpy.ops.mesh.primitive_cube_add(location=(location, 0, 0))
+            bpy.ops.object.select_all(action="DESELECT")
+            bpy.context.active_object.select_set(True)
+            expect_success(
+                load_context.load_representations(
+                    "LoadImageShaderEditor",
+                    [LoadItem(context, options={"material_slot": "create_new"})],
+                ),
+                "Load",
+            )
+        names = {record["objectName"] for record in scene_records()}
+        expect(len(names) == 1, f"Expected one node name, got {names}")
+        expect(len(load_context.get_containers()) == 2,
+               "Load context lists one of two loaded containers")
+        containers = list(self.load_context().get_containers().values())
+        expect(len(containers) == 2, "Listed one of two containers")
+        expect_success(load_context.update_containers(containers, -1), "Update")
+        expect_success(load_context.remove_containers(containers), "Remove")
+        expect(not scene_records(), "Containers left after remove")
 
     def check_audio(self):
         if bpy.app.background:
@@ -580,6 +618,12 @@ class Checker:
             len(load_context.get_containers()) == 3,
             "Load context doesn't list the element containers"
         )
+        namespaces = sorted(
+            record["namespace"] for record in scene_records()
+            if record["loader"] == "BlendLoader"
+        )
+        expect(namespaces == ["model_0", "model_1"],
+               f"Element namespaces {namespaces} aren't the instance names")
         notes = (
             "elements aren't parented to the layout, BlendLoader ignores"
             " the 'parent' option (as on develop)"
@@ -684,19 +728,26 @@ class Checker:
             load_with_repre_context,
         )
 
+        def select_cube():
+            bpy.ops.mesh.primitive_cube_add()
+            bpy.context.active_object.select_set(True)
+
         cases = (
             ("load_cache.py", "CacheModelLoader",
-             self.contexts("pointcacheMain", "abc")),
+             self.contexts("pointcacheMain", "abc"), None),
             ("load_camera_abc.py", "AbcCameraLoader",
-             self.contexts("cameraMain", "abc")),
+             self.contexts("cameraMain", "abc"), None),
             ("load_blend.py", "BlendLoader",
-             self.contexts("cameraMain", "blend")),
+             self.contexts("cameraMain", "blend"), None),
             ("load_blend_link.py", "BlendLinkLoader",
-             self.contexts("cameraMain", "blend")),
+             self.contexts("cameraMain", "blend"), None),
+            # Develop stored no scene identifier
+            ("load_image_shader.py", "LoadImageShaderEditor",
+             self.contexts("imagefooBar", "exr", "/apps/nuke"), select_cube),
         )
         settings = get_project_settings(get_current_project_name())
         notes = []
-        for filename, identifier, contexts in cases:
+        for filename, identifier, contexts, setup in cases:
             module = session.import_legacy_plugin(
                 self.args.legacy_ref,
                 f"client/ayon_blender/plugins/load/{filename}",
@@ -706,6 +757,8 @@ class Checker:
             loader_cls.apply_settings(settings)
 
             session.reset_scene()
+            if setup:
+                setup()
             expect_success(
                 self.load_context().load_representations(
                     identifier, [LoadItem(contexts[0])]
@@ -715,6 +768,8 @@ class Checker:
             new_record = scene_records()[0]
 
             session.reset_scene()
+            if setup:
+                setup()
             baseline = snapshot()
             load_with_repre_context(loader_cls, contexts[0].to_legacy_dict())
             session.run_main_thread_items()
@@ -778,6 +833,8 @@ def main():
         ("BlendActionLoader", checker.check_action),
         ("LoadImageCompositor", checker.check_image_compositor),
         ("LoadImageShaderEditor", checker.check_image_shader),
+        ("LoadImageShaderEditor materials",
+         checker.check_image_shader_materials),
         ("AudioLoader", checker.check_audio),
         ("AppendBlendLoader", checker.check_workfile),
         ("JsonLayoutLoader", checker.check_layout),
