@@ -871,6 +871,12 @@ def packed_images(datablocks, logger=None):
                     continue
                 if node.image.packed_file is not None:
                     continue
+                if node.image.source in {"SEQUENCE", "MOVIE"}:
+                    logger.warning(
+                        f"Image '{node.image.name}' not packed, Blender does"
+                        " not support packing movies or image sequences."
+                    )
+                    continue
 
                 try:
                     node.image.pack()

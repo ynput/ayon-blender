@@ -101,7 +101,22 @@ class LoadImageShaderEditor(plugin.BlenderLoader):
         if material_slot is None or material_slot == self.CREATE_NEW:
             # Create a new material
             current_material = bpy.data.materials.new(name="material")
-            cur_obj.data.materials.append(current_material)
+            materials = cur_obj.data.materials
+            material_slot = next(
+                (
+                    i for i, slot in enumerate(cur_obj.material_slots)
+                    if slot.link == "DATA" and slot.material is None
+                ),
+                None
+            )
+            if material_slot is None:
+                materials.append(current_material)
+                material_slot = len(materials) - 1
+            else:
+                materials[material_slot] = current_material
+            # The loader tool passes the same options dict to every product
+            # loaded in one go, so the next products load into this material
+            options["material_slot"] = material_slot
         else:
             current_material = cur_obj.data.materials[material_slot]
 
@@ -183,7 +198,13 @@ class LoadImageShaderEditor(plugin.BlenderLoader):
         if colorspace_data:
             colorspace: str = colorspace_data["colorspace"]
             if colorspace and hasattr(image, "colorspace_settings"):
-                image.colorspace_settings.name = colorspace
+                try:
+                    image.colorspace_settings.name = colorspace
+                except TypeError as exc:
+                    self.log.warning(
+                        f"Colorspace '{colorspace}' not found in "
+                        f"current color management. See:\n{exc}"
+                    )
 
     def remove_image_if_unused(self, image: bpy.types.Image):
         if image and not image.users:
