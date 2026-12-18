@@ -723,6 +723,154 @@ class Checker:
         expect_success(result, "Remove")
         return self.compare_clean(baseline)
 
+    def check_scene_inventory(self):
+        """The scene inventory lists, updates, switches and removes.
+
+        Image nodes of the same name in two materials are two items that
+            update separately. 'LockVersions' locks a container through its
+            host record, the update skips it.
+        """
+        from ayon_core.pipeline import discover_inventory_actions
+        from ayon_core.pipeline.load import LoadItem
+        from ayon_core.tools.sceneinventory import SceneInventoryController
+
+        cache = self.contexts("pointcacheMain", "abc")
+        camera = self.contexts("cameraMain", "abc")
+        images = self.contexts("imagefooBar", "exr", "/apps/nuke")
+        cubes = []
+        for location in (0, 3):
+            bpy.ops.mesh.primitive_cube_add(location=(location, 0, 0))
+            cubes.append(bpy.context.active_object)
+        baseline = snapshot()
+        materials_before = set(bpy.data.materials)
+        load_context = self.load_context()
+        for identifier, context in (
+            ("CacheModelLoader", cache[0]),
+            ("AbcCameraLoader", camera[0]),
+        ):
+            expect_success(
+                load_context.load_representations(
+                    identifier, [LoadItem(context)]
+                ),
+                f"Load {identifier}",
+            )
+        options = {"material_slot": "create_new"}
+        for cube in cubes:
+            bpy.ops.object.select_all(action="DESELECT")
+            cube.select_set(True)
+            expect_success(
+                load_context.load_representations(
+                    "LoadImageShaderEditor",
+                    [LoadItem(images[0], options=dict(options))],
+                ),
+                "Load LoadImageShaderEditor",
+            )
+
+        controller = SceneInventoryController(self.host)
+
+        def items_by_loader():
+            controller.reset()
+            output = collections.defaultdict(list)
+            for item in controller.get_container_items():
+                output[item.loader_name].append(item)
+            for items in output.values():
+                items.sort(key=lambda item: item.item_id)
+            return output
+
+        items = items_by_loader()
+        counts = {loader: len(items) for loader, items in items.items()}
+        expect(
+            counts == {
+                "CacheModelLoader": 1,
+                "AbcCameraLoader": 1,
+                "LoadImageShaderEditor": 2,
+            },
+            f"Scene inventory lists {counts}",
+        )
+        cache_id = items["CacheModelLoader"][0].item_id
+        camera_id = items["AbcCameraLoader"][0].item_id
+        image_ids = [item.item_id for item in items["LoadImageShaderEditor"]]
+        expected_image_ids = sorted(
+            f"{material.name}/Image Texture"
+            for material in set(bpy.data.materials) - materials_before
+        )
+        expect(image_ids == expected_image_ids,
+               f"Image items {image_ids}, expected {expected_image_ids}")
+
+        actions = {
+            action.__name__: action
+            for action in discover_inventory_actions()
+        }
+        lock = actions["LockVersions"]()
+        records = controller.get_containers_by_item_ids([cache_id])
+        expect(
+            list(records) == [cache_id]
+            and lock.is_compatible(records[cache_id]),
+            "LockVersions isn't offered for the cache container",
+        )
+        lock.process(list(records.values()))
+        items = items_by_loader()
+        expect(items["CacheModelLoader"][0].version_locked,
+               "LockVersions didn't lock the cache container")
+
+        errors = controller.update_containers(
+            [cache_id, image_ids[0]],
+            [
+                int(cache[1].version_entity["version"]),
+                int(images[-1].version_entity["version"]),
+            ],
+        )
+        expect(not errors, f"Update failed: {errors}")
+        items = items_by_loader()
+        found = {
+            item.item_id: item.representation_id
+            for loader_items in items.values()
+            for item in loader_items
+        }
+        expected = {
+            cache_id: cache[0].representation_id,
+            camera_id: camera[0].representation_id,
+            image_ids[0]: images[-1].representation_id,
+            image_ids[1]: images[0].representation_id,
+        }
+        expect(found == expected,
+               "Update changed other items than the unlocked image item")
+
+        loaders = [
+            item["identifier"]
+            for item in controller.get_switch_loader_items(
+                self.project, [camera_id], [camera[1].representation_id]
+            )
+        ]
+        expect("CacheModelLoader" in loaders,
+               f"Switch offers {loaders}, not CacheModelLoader")
+        errors = controller.switch_containers(
+            self.project, "CacheModelLoader",
+            [camera_id], [camera[1].representation_id],
+        )
+        expect(not errors, f"Switch failed: {errors}")
+        items = items_by_loader()
+        switched = [
+            item for item in items["CacheModelLoader"]
+            if item.representation_id == camera[1].representation_id
+        ]
+        expect(len(switched) == 1 and "AbcCameraLoader" not in items,
+               "Camera wasn't switched to CacheModelLoader")
+
+        errors = controller.remove_containers([
+            item.item_id
+            for loader_items in items.values()
+            for item in loader_items
+        ])
+        expect(not errors, f"Remove failed: {errors}")
+        expect(not scene_records(), "Containers left after remove")
+        controller.reset()
+        expect(not controller.get_container_items(),
+               "Scene inventory lists removed containers")
+        for material in set(bpy.data.materials) - materials_before:
+            bpy.data.materials.remove(material)
+        return self.compare_clean(baseline)
+
     def check_undo(self):
         """A load is one undo step."""
         from ayon_core.pipeline.load import LoadItem
@@ -863,6 +1011,7 @@ def main():
         ("AppendBlendLoader", checker.check_workfile),
         ("JsonLayoutLoader", checker.check_layout),
         ("Switch", checker.check_switch),
+        ("Scene inventory", checker.check_scene_inventory),
         ("Undo", checker.check_undo),
         ("Legacy containers", checker.check_legacy_containers),
     ]
