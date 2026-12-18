@@ -21,6 +21,7 @@ Exits with code 1 when a check fails, headless.
 from __future__ import annotations
 
 import collections
+import contextlib
 import os
 import sys
 import tempfile
@@ -92,6 +93,7 @@ class Checker:
         self.results = []
         self.temp_dir = tempfile.mkdtemp(prefix="ayon_blender_load_api_")
         self._contexts = {}
+        self._window_contexts = None
 
     # Helpers
     def load_context(self):
@@ -122,11 +124,20 @@ class Checker:
 
         plugin.filepath_from_context = filepath_from_context
 
+    def reset_scene(self):
+        """Reset the scene during a check, keeping a window in the context.
+
+        Loading the home file clears the window of the current context.
+        """
+        session.reset_scene()
+        self._window_contexts.enter_context(session.window_context())
+
     def run(self, name, func):
         session.reset_scene()
         print(f"\n=== {name}", flush=True)
         try:
-            with session.window_context():
+            with contextlib.ExitStack() as self._window_contexts:
+                self._window_contexts.enter_context(session.window_context())
                 notes = func()
         except Skipped as exc:
             print(f"SKIP {name} {exc}", flush=True)
@@ -1035,7 +1046,7 @@ class Checker:
             loader_cls = getattr(module, identifier)
             loader_cls.apply_settings(settings)
 
-            session.reset_scene()
+            self.reset_scene()
             if setup:
                 setup()
             expect_success(
@@ -1046,7 +1057,7 @@ class Checker:
             )
             new_record = scene_records()[0]
 
-            session.reset_scene()
+            self.reset_scene()
             if setup:
                 setup()
             baseline = snapshot()
