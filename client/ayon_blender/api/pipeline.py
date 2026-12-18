@@ -9,13 +9,14 @@ import bpy
 import pyblish.api
 
 from ayon_core.host import (
+    ContextChangeData,
+    ContextChangeReason,
     HostBase,
     IWorkfileHost,
     IPublishHost,
     ILoadHost
 )
 from ayon_core.pipeline import (
-    schema,
     register_loader_plugin_path,
     register_creator_plugin_path,
     register_inventory_action_path,
@@ -38,8 +39,24 @@ from ayon_core.lib import (
     filter_profiles
 )
 from ayon_core.settings import get_project_settings
+# TODO: Import directly once 'package.py' requires an ayon-core version
+#   with task in-use notification (ynput/ayon-core#2160). Until then the
+#   addon also works with older ayon-core versions.
+try:
+    from ayon_core.host import ITaskInUseHost
+    from ayon_core.pipeline.workfile.task_usage import (
+        install_task_usage_tracker,
+    )
+    HAS_TASK_IN_USE = True
+except ImportError:
+    class ITaskInUseHost:
+        """Interface is not available in older ayon-core versions."""
+
+    HAS_TASK_IN_USE = False
+
 from ayon_blender import BLENDER_ADDON_ROOT
 
+from . import colorspace
 from . import lib
 from . import ops
 
@@ -73,11 +90,23 @@ ORIGINAL_EXCEPTHOOK = sys.excepthook
 
 
 log = Logger.get_logger(__name__)
+
+CONTAINER_REQUIRED_KEYS = (
+    "schema",
+    "id",
+    "name",
+    "namespace",
+    "loader",
+    "representation",
+)
+
 _is_opening_workfile_template = False
 _build_template_timers: Dict[bool, Callable] = {}
 
 
-class BlenderHost(HostBase, IWorkfileHost, IPublishHost, ILoadHost):
+class BlenderHost(
+    HostBase, IWorkfileHost, IPublishHost, ILoadHost, ITaskInUseHost
+):
     name = "blender"
 
     def get_app_information(self):
@@ -92,6 +121,8 @@ class BlenderHost(HostBase, IWorkfileHost, IPublishHost, ILoadHost):
         """Override install method from HostBase.
         Install Blender host functionality."""
         install()
+        if HAS_TASK_IN_USE and not IS_HEADLESS:
+            install_task_usage_tracker(self)
 
     def get_containers(self) -> Iterator:
         """List containers from active Blender scene."""
@@ -166,6 +197,20 @@ class BlenderHost(HostBase, IWorkfileHost, IPublishHost, ILoadHost):
                 tuple with '(<old>, <new>)' value.
         """
         bpy.context.scene[AYON_PROPERTY] = data
+
+    def _after_context_change(self, context_change_data: ContextChangeData):
+        """Offer to match the scene to the new context when saving into it.
+
+        Args:
+            context_change_data (ContextChangeData): Object with information
+                about context change.
+        """
+        super()._after_context_change(context_change_data)
+        if IS_HEADLESS:
+            return
+
+        if context_change_data.reason == ContextChangeReason.workfile_save:
+            lib.prompt_reset_context()
 
 
 def pype_excepthook_handler(*args):
@@ -278,13 +323,15 @@ def get_frame_range(task_entity=None) -> Union[Dict[str, int], None]:
 
 def set_context_settings(frame_range: bool = True,
                          resolution: bool = True,
-                         scene_units: bool = False):
+                         scene_units: bool = False,
+                         colorspace: bool = False):
     """Set context settings for the current scene.
 
     Args:
         frame_range (bool): Set frame range context variable.
         resolution (bool): Set resolution context variable.
         scene_units (bool): Set scene units context variable.
+        colorspace (bool): Set the workfile color management from settings.
     """
     task_entity = get_current_task_entity()
     if not task_entity:
@@ -296,6 +343,8 @@ def set_context_settings(frame_range: bool = True,
         set_resolution(task_entity)
     if scene_units:
         set_unit_scale_from_settings(scene_units=scene_units)
+    if colorspace:
+        set_colorspace_from_settings()
 
 
 def set_frame_range(entity: dict):
@@ -371,6 +420,24 @@ def set_unit_scale_from_settings(blender_settings=None, scene_units=False):
         bpy.context.scene.unit_settings.scale_length = unit_scale
 
 
+def set_colorspace_from_settings(blender_settings=None):
+    if blender_settings is None:
+        blender_settings = get_blender_settings()
+    workfile_settings = blender_settings["imageio"]["workfile"]
+    if not workfile_settings["enabled"]:
+        return
+    colorspace.set_scene_colorspace(
+        bpy.context.scene,
+        display=workfile_settings["display"],
+        view=workfile_settings["view"],
+        look=workfile_settings["look"],
+        working_space=workfile_settings["working_space"],
+        sequencer_colorspace=workfile_settings["sequencer_colorspace"],
+        exposure=workfile_settings["exposure"],
+        gamma=workfile_settings["gamma"],
+    )
+
+
 def get_blender_settings(project_name=None) -> Dict:
     if not project_name:
         project_name = get_current_project_name()
@@ -390,6 +457,7 @@ def on_new():
         set_frame_range(task_entity)
 
     set_unit_scale_from_settings(blender_settings=settings)
+    set_colorspace_from_settings(blender_settings=settings)
 
     if not IS_HEADLESS:
         _deferred_build_workfile_from_template()
@@ -469,6 +537,9 @@ def on_open():
         set_resolution(task_entity)
     if set_frames_startup:
         set_frame_range(task_entity)
+
+    if settings["imageio"]["workfile"]["apply_on_opening"]:
+        set_colorspace_from_settings(blender_settings=settings)
 
     unit_scale_settings = settings.get("unit_scale_settings")
     unit_scale_enabled = unit_scale_settings.get("enabled")
@@ -802,15 +873,17 @@ def containerise_existing(
 
 
 def parse_container(container: bpy.types.Collection,
-                    validate: bool = True) -> Dict:
+                    validate: bool = True) -> Optional[Dict]:
     """Return the container node's full container data.
 
     Args:
         container: A container node name.
-        validate: turn the validation for the container on or off
+        validate: Check that the container data contain all required
+            keys.
 
     Returns:
-        The container schema data for this container node.
+        Optional[Dict]: The container data for this container node, or
+            None if validation is enabled and required keys are missing.
 
     """
 
@@ -821,7 +894,13 @@ def parse_container(container: bpy.types.Collection,
     data["node"] = container  # store parsed object for easy access in loader
 
     if validate:
-        schema.validate(data)
+        missing = [key for key in CONTAINER_REQUIRED_KEYS if key not in data]
+        if missing:
+            log.warning(
+                "Container '%s' is missing required keys %s, skipping.",
+                container.name, ", ".join(missing)
+            )
+            return None
 
     return data
 
@@ -843,7 +922,9 @@ def ls() -> Iterator:
         for datablock in datablocks:
             ayon_prop = get_ayon_property(datablock)
             if ayon_prop.get("id") in container_ids:
-                yield parse_container(datablock)
+                container = parse_container(datablock)
+                if container:
+                    yield container
 
     # Compositor nodes are not in `bpy.data`.
     node_tree = lib.get_scene_node_tree()
@@ -862,7 +943,9 @@ def ls() -> Iterator:
             if ayon_prop.get("id") not in container_ids:
                 continue
 
-            yield parse_container(node)
+            container = parse_container(node)
+            if container:
+                yield container
 
     # Shader nodes are not available in a way that `lib.lsattr` can find.
     for material in bpy.data.materials:
@@ -878,7 +961,9 @@ def ls() -> Iterator:
             if ayon_shader_node.get("id") not in container_ids:
                 continue
 
-            yield parse_container(shader_node)
+            container = parse_container(shader_node)
+            if container:
+                yield container
 
 
 def publish():
