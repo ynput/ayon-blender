@@ -30,23 +30,21 @@ class FbxModelLoader(plugin.BlenderLoader):
     icon = "code-fork"
     color = "orange"
 
-    def _remove(self, asset_group):
-        objects = list(asset_group.children)
+    def _remove(self, asset_group, remove_asset_group=False):
+        datablocks = set()
 
-        for obj in objects:
+        for obj in asset_group.children_recursive:
             if obj.type == 'MESH':
-                for material_slot in list(obj.material_slots):
+                for material_slot in obj.material_slots:
                     if material_slot.material:
-                        bpy.data.materials.remove(material_slot.material)
-                bpy.data.meshes.remove(obj.data)
-            elif obj.type == 'ARMATURE':
-                objects.extend(obj.children)
-                bpy.data.armatures.remove(obj.data)
-            elif obj.type == 'CURVE':
-                bpy.data.curves.remove(obj.data)
-            elif obj.type == 'EMPTY':
-                objects.extend(obj.children)
-                bpy.data.objects.remove(obj)
+                        datablocks.add(material_slot.material)
+            datablocks.add(obj)
+            if obj.data is not None:
+                datablocks.add(obj.data)
+
+        if remove_asset_group:
+            datablocks.add(asset_group)
+        bpy.data.batch_remove(datablocks)
 
     def _process(self, libpath, asset_group, group_name, action):
         plugin.deselect_all()
@@ -66,24 +64,33 @@ class FbxModelLoader(plugin.BlenderLoader):
         parent = bpy.context.scene.collection
 
         imported_objects = lib.get_selection()
-        container = None
+        roots = [obj for obj in imported_objects if not obj.parent]
 
-        for imported_object in imported_objects:
-            if not imported_object.parent:
-                container = imported_object
-                break
-
-        assert container, "No asset group found"
+        assert roots, "No objects found in the FBX file"
 
         # Children must be linked before parents,
         # otherwise the hierarchy will break
         objects = []
-        nodes = list(container.children)
+        if len(roots) == 1 and roots[0].type == "EMPTY":
+            # A single root empty, e.g. the asset group of a Blender
+            # publish, is replaced by the AYON asset group
+            container = roots[0]
+            nodes = list(container.children)
 
-        for obj in nodes:
-            obj.parent = asset_group
+            for obj in nodes:
+                # Keep the root's transform, e.g. the axis and unit
+                # conversion the FBX importer applies to it
+                parent_inverse = (
+                    container.matrix_basis @ obj.matrix_parent_inverse
+                )
+                obj.parent = asset_group
+                obj.matrix_parent_inverse = parent_inverse
 
-        bpy.data.objects.remove(container)
+            bpy.data.objects.remove(container)
+        else:
+            nodes = roots
+            for obj in nodes:
+                obj.parent = asset_group
 
         for obj in nodes:
             objects.append(obj)
@@ -271,8 +278,6 @@ class FbxModelLoader(plugin.BlenderLoader):
         if not asset_group:
             return False
 
-        self._remove(asset_group)
-
-        bpy.data.objects.remove(asset_group)
+        self._remove(asset_group, remove_asset_group=True)
 
         return True
