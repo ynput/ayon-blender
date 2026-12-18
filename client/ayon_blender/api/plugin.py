@@ -796,11 +796,37 @@ class BlenderLoadPlugin(LoadPlugin):
     A container is a node with AYON container metadata, identified by its
         name. The scene is listed once for all plugins, see
         'collect_containers'. Each operation is one undo step, see
-        'BlenderHost.load_operation'.
+        'operation_scope'.
     """
     skip_discovery = True
     settings_category = "blender"
     icon = {"type": "awesome-font", "name": "code-fork", "color": "orange"}
+
+    @contextlib.contextmanager
+    def operation_scope(self, operation: str):
+        """Make each load operation one undo step, named after it.
+
+        Python changes to the scene are not undo steps by themselves, they
+            would be undone together with the next step of the user.
+            'undo_push' needs a window, which e.g. a timer that opened a
+            file has no longer in its context. A failed push is logged, it
+            must not fail the finished operation.
+        """
+        try:
+            yield
+        finally:
+            message = f"AYON {operation}"
+            override = {}
+            windows = bpy.context.window_manager.windows
+            if bpy.context.window is None and windows:
+                override["window"] = windows[0]
+            try:
+                with bpy.context.temp_override(**override):
+                    bpy.ops.ed.undo_push(message=message)
+            except RuntimeError:
+                self.log.warning(
+                    "Failed to push undo step '%s'", message, exc_info=True
+                )
 
     def get_filepath(self, context: RepresentationContext) -> str:
         """Path of the representation, which must exist."""

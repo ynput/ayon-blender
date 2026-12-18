@@ -872,24 +872,131 @@ class Checker:
         return self.compare_clean(baseline)
 
     def check_undo(self):
-        """A load is one undo step."""
+        """A load, an update and a switch are one undo step each.
+
+        Each operation changes several containers, the update and the
+            switch through two plugins. One undo reverts the whole
+            operation and nothing before it. Libraries linked in the
+            undone step and their data stay, also with Blender's own
+            'wm.link', so only local data are compared.
+        """
         from ayon_core.pipeline.load import LoadItem
 
+        if bpy.app.background:
+            raise Skipped("needs a window, run Blender without --background")
+
+        cache = self.contexts("pointcacheMain", "abc")
+        camera = self.contexts("cameraMain", "blend")
+        caches = [
+            session.copy_context(context, folder_name=folder_name)
+            for context in cache[:1]
+            for folder_name in ("cacheA", "cacheB")
+        ]
+
+        def state():
+            records = sorted(
+                (record["loader"], record["representation"],
+                 record.get("libpath"))
+                for record in scene_records()
+            )
+            local = {
+                attr: {
+                    datablock.name_full
+                    for datablock in getattr(bpy.data, attr)
+                    if datablock.library is None
+                }
+                for attr in CLEAN_ATTRS + INFO_ATTRS
+                if attr != "libraries"
+            }
+            libraries = {library.name for library in bpy.data.libraries}
+            return records, local, libraries
+
+        notes = []
+
+        def expect_undo(before, what):
+            after = state()
+            bpy.ops.ed.undo()
+            current = state()
+            expect(current[0] == before[0],
+                   f"Undo of the {what} left containers {current[0]}")
+            changed = {
+                attr: (
+                    sorted(names - before[1][attr]),
+                    sorted(before[1][attr] - names),
+                )
+                for attr, names in current[1].items()
+                if names != before[1][attr]
+            }
+            expect(not changed,
+                   f"Undo of the {what} left data (added, missing): {changed}")
+            kept = sorted(current[2] - before[2])
+            if kept:
+                notes.append(f"undo of the {what} kept libraries {kept}")
+            return after
+
         bpy.ops.ed.undo_push(message="before load")
-        context = self.contexts("pointcacheMain", "abc")[0]
+        empty = state()
         expect_success(
             self.load_context().load_representations(
-                "CacheModelLoader", [LoadItem(context)]
+                "CacheModelLoader", [LoadItem(context) for context in caches]
             ),
             "Load",
         )
-        expect(scene_records(), "Nothing loaded")
-        try:
-            bpy.ops.ed.undo()
-        except RuntimeError as exc:
-            return f"not checked, undo needs a window: {exc}"
-        expect(not scene_records(), "Undo didn't remove the load")
-        return ""
+        loaded = expect_undo(empty, "load")
+        expect(len(loaded[0]) == 2, f"Loaded {loaded[0]}")
+
+        load_context = self.load_context()
+        for identifier, contexts in (
+            ("CacheModelLoader", caches),
+            ("BlendLinkLoader", camera[:1]),
+            ("BlendLoader", camera[:1]),
+        ):
+            expect_success(
+                load_context.load_representations(
+                    identifier, [LoadItem(context) for context in contexts]
+                ),
+                f"Load {identifier}",
+            )
+        loaded = state()
+
+        load_context = self.load_context()
+        containers = [
+            container
+            for container in load_context.get_containers().values()
+            if container.load_plugin_identifier != "BlendLoader"
+        ]
+        versions = {
+            "CacheModelLoader": int(cache[1].version_entity["version"]),
+            "BlendLinkLoader": int(camera[1].version_entity["version"]),
+        }
+        expect_success(
+            load_context.update_containers(
+                containers,
+                [
+                    versions[container.load_plugin_identifier]
+                    for container in containers
+                ],
+            ),
+            "Update",
+        )
+        updated = expect_undo(loaded, "update")
+        expect(updated[0] != loaded[0], "Update changed nothing")
+
+        load_context = self.load_context()
+        container = next(
+            container
+            for container in load_context.get_containers().values()
+            if container.load_plugin_identifier == "BlendLoader"
+        )
+        expect_success(
+            load_context.switch_containers(
+                "BlendLinkLoader", [(container, camera[1])]
+            ),
+            "Switch",
+        )
+        switched = expect_undo(loaded, "switch")
+        expect(switched[0] != loaded[0], "Switch changed nothing")
+        return "; ".join(notes)
 
     def check_legacy_containers(self):
         """Containers loaded by develop's loaders work with new plugins."""

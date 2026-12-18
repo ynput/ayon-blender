@@ -1,4 +1,3 @@
-import contextlib
 import os
 import sys
 import traceback
@@ -102,18 +101,6 @@ class BlenderHost(HostBase, IWorkfileHost, IPublishHost, ILoadHost):
     def get_containers(self) -> Iterator:
         """List containers from active Blender scene."""
         return ls()
-
-    @contextlib.contextmanager
-    def load_operation(self, operation: str):
-        """Make each load operation one undo step, named after it.
-
-        Python changes to the scene are not undo steps by themselves, they
-            would be undone together with the next step of the user.
-        """
-        try:
-            yield
-        finally:
-            _undo_push(f"AYON {operation}")
 
     def get_workfile_extensions(self) -> List[str]:
         """Override get_workfile_extensions method from IWorkfileHost.
@@ -857,24 +844,6 @@ def containerise_existing(
     add_to_ayon_container(container)
 
     return container
-
-
-def _undo_push(message: str):
-    """Push an undo step, also when the context has no window.
-
-    'undo_push' needs a window, which e.g. a timer that opened a file has
-        no longer in its context. A failed push is logged, it must not fail
-        the finished operation.
-    """
-    override = {}
-    windows = bpy.context.window_manager.windows
-    if bpy.context.window is None and windows:
-        override["window"] = windows[0]
-    try:
-        with bpy.context.temp_override(**override):
-            bpy.ops.ed.undo_push(message=message)
-    except RuntimeError:
-        log.warning("Failed to push undo step '%s'", message, exc_info=True)
 
 
 def parse_container(container: bpy.types.Collection,

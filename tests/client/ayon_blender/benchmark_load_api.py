@@ -186,7 +186,7 @@ def main():
         )
         assert result.success, result.errors[0].traceback
         assert count_containers(host) == count
-        # Part of each new operation, see 'BlenderHost.load_operation'
+        # Part of each new operation, see 'BlenderLoadPlugin.operation_scope'
         measure(
             "undo push",
             lambda: bpy.ops.ed.undo_push(message="AYON load benchmark"),
