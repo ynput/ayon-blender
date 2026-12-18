@@ -153,21 +153,21 @@ class AudioLoader(plugin.BlenderLoadPlugin):
             context (RepresentationContext): Representation to update to.
         """
         repre_entity = context.representation_entity
-        object_name = container["objectName"]
+        object_name = container.scene_identifier
         asset_group = bpy.data.objects.get(object_name)
         libpath = Path(self.filepath_from_context(context))
 
         self.log.info(
             "Container: %s\nRepresentation: %s",
-            pformat(container.scene_data, indent=2),
+            pformat(container.transient_data["host_record"], indent=2),
             pformat(repre_entity, indent=2),
         )
 
         assert asset_group, (
-            f"The asset is not loaded: {container['objectName']}"
+            f"The asset is not loaded: {container.scene_identifier}"
         )
         assert libpath, (
-            "No existing library file found for {container['objectName']}"
+            "No existing library file found for {container.scene_identifier}"
         )
         assert libpath.is_file(), (
             f"The file doesn't exist: {libpath}"
@@ -191,7 +191,7 @@ class AudioLoader(plugin.BlenderLoadPlugin):
             self.log.info("Library already loaded, not updating...")
             return
 
-        old_audio = container["audio"]
+        old_audio = metadata["audio"]
 
         # Blender needs the Sequence Editor in the current window, to be able
         # to update the audio. We take one of the areas in the window, save its
@@ -232,8 +232,6 @@ class AudioLoader(plugin.BlenderLoadPlugin):
         metadata["representation"] = repre_entity["id"]
         metadata["audio"] = new_audio
         metadata["project_name"] = context.project_name
-        container["libpath"] = str(libpath)
-        container["audio"] = new_audio
 
     def remove(self, container: ContainerItem) -> None:
         """Remove an audio strip from the sequence editor and the container.
@@ -241,13 +239,13 @@ class AudioLoader(plugin.BlenderLoadPlugin):
         Arguments:
             container (ContainerItem): Container to remove.
         """
-        object_name = container["objectName"]
+        object_name = container.scene_identifier
         asset_group = bpy.data.objects.get(object_name)
 
         if not asset_group:
             return
 
-        audio = container["audio"]
+        audio = asset_group[AYON_PROPERTY]["audio"]
 
         # Blender needs the Sequence Editor in the current window, to be able
         # to remove the audio. We take one of the areas in the window, save its

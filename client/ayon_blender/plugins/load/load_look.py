@@ -61,7 +61,7 @@ class BlendLookLoader(plugin.BlenderLoadPlugin):
             # Read the library from the scene, updates of this operation
             #   may have changed it
             try:
-                metadata = container["node"].get(AYON_PROPERTY)
+                metadata = container.transient_data["node"].get(AYON_PROPERTY)
             except ReferenceError:
                 # Removed in this operation
                 continue
@@ -126,8 +126,8 @@ class BlendLookLoader(plugin.BlenderLoadPlugin):
             Optional[list[ContainerItem]]: The container the updated one
                 merged into, None when it was updated in place.
         """
-        collection = container["node"]
-        library = container["library"]
+        collection = container.transient_data["node"]
+        library = collection[AYON_PROPERTY]["library"]
         libpath = self.filepath_from_context(context)
         existing_library = self.get_existing_library(libpath)
 
@@ -166,7 +166,6 @@ class BlendLookLoader(plugin.BlenderLoadPlugin):
                     " Updating container library to use existing library."
                 )
                 new_metadata["library"] = existing_library
-                container["library"] = existing_library
 
         new_metadata["representation"] = context.representation_id
         metadata_update(collection, new_metadata)
@@ -179,12 +178,12 @@ class BlendLookLoader(plugin.BlenderLoadPlugin):
         """
 
         collection = bpy.data.collections.get(
-            container["objectName"]
+            container.scene_identifier
         )
         if not collection:
             return
 
-        library = container["library"]
+        library = collection[AYON_PROPERTY]["library"]
         # if library users is more than 1, it means
         # that there are other materials or images
         if library and library.users <= 1:

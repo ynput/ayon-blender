@@ -14,7 +14,7 @@ from ayon_core.pipeline.load import (
     RepresentationContext,
 )
 from ayon_blender.api import plugin, lib
-from ayon_blender.api.pipeline import parse_shader_node_container
+from ayon_blender.api.pipeline import parse_container
 
 
 class LoadImageShaderEditor(plugin.BlenderLoadPlugin):
@@ -132,9 +132,34 @@ class LoadImageShaderEditor(plugin.BlenderLoadPlugin):
         }
         lib.imprint(image_texture_node, data)
 
-        return [self.load_context.container_from_host_record(
-            parse_shader_node_container(current_material, image_texture_node)
+        return [self.container_from_shader_node(
+            current_material, parse_container(image_texture_node)
         )]
+
+    def collect_containers(self) -> list[ContainerItem]:
+        materials = {
+            material.node_tree: material
+            for material in bpy.data.materials
+            if material.node_tree
+        }
+        return [
+            self.container_from_shader_node(
+                materials[record["node"].id_data], record
+            )
+            for record in self.get_container_records()
+        ]
+
+    def container_from_shader_node(
+        self, material: bpy.types.Material, record: dict[str, Any]
+    ) -> ContainerItem:
+        """Container of an image node of a material.
+
+        Node names are unique per node tree only, so the material name is
+            part of its scene identifier.
+        """
+        return self.container_from_record(
+            record, scene_identifier=f"{material.name}/{record['node'].name}"
+        )
 
     def _get_material(
         self,
@@ -192,7 +217,9 @@ class LoadImageShaderEditor(plugin.BlenderLoadPlugin):
     def remove(self, container: ContainerItem) -> None:
         """Remove the Image Texture node."""
 
-        image_texture_node: bpy.types.ShaderNodeTexImage = container["node"]
+        image_texture_node: bpy.types.ShaderNodeTexImage = (
+            container.transient_data["node"]
+        )
         image: Optional[bpy.types.Image] = image_texture_node.image
 
         # Delete the node
@@ -207,7 +234,9 @@ class LoadImageShaderEditor(plugin.BlenderLoadPlugin):
         """Update the Image Texture node to new context version."""
 
         path = self.filepath_from_context(context)
-        image_texture_node: bpy.types.ShaderNodeTexImage = container["node"]
+        image_texture_node: bpy.types.ShaderNodeTexImage = (
+            container.transient_data["node"]
+        )
 
         old_image: Optional[bpy.types.Image] = image_texture_node.image
 

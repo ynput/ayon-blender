@@ -46,10 +46,6 @@ class CheckFailed(Exception):
     pass
 
 
-class KnownIssue(Exception):
-    """Failure of a bug that develop has too."""
-
-
 class Skipped(Exception):
     pass
 
@@ -132,10 +128,6 @@ class Checker:
         try:
             with session.window_context():
                 notes = func()
-        except KnownIssue as exc:
-            print(f"KNOWN {name} {exc}", flush=True)
-            self.results.append((name, "KNOWN", str(exc)))
-            return
         except Skipped as exc:
             print(f"SKIP {name} {exc}", flush=True)
             self.results.append((name, "SKIP", str(exc)))
@@ -216,7 +208,7 @@ class Checker:
             )
             for container in containers:
                 try:
-                    container["node"].name
+                    container.transient_data["node"].name
                 except ReferenceError:
                     raise CheckFailed(
                         f"Updated container '{container.id}' holds a"
@@ -323,15 +315,13 @@ class Checker:
         result = load_context.change_representations(
             [(old_container, contexts[1])]
         )
-        if not result.success and "has been removed" in result.errors[0].error:
-            raise KnownIssue(
-                "removing the merged container reads its removed library: "
-                + result.errors[0].error
-            )
         expect_success(result, "Update")
         expect(len(scene_records()) == 1, "Containers weren't merged")
-        expect(result.containers == [other_container],
-               "Update didn't return the container it merged into")
+        expect(
+            [container.id for container in result.containers]
+            == [other_container.id],
+            "Update didn't return the container it merged into"
+        )
         expect(len(load_context.get_containers()) == 1,
                "Load context lists the merged container")
         result = load_context.remove_containers(
@@ -387,10 +377,13 @@ class Checker:
 
     def check_image_shader_materials(self):
         """Image nodes of the same name in two materials are two containers.
+
+        Each updates separately.
         """
         from ayon_core.pipeline.load import LoadItem
 
-        context = self.contexts("imagefooBar", "exr", "/apps/nuke")[0]
+        contexts = self.contexts("imagefooBar", "exr", "/apps/nuke")
+        context = contexts[0]
         load_context = self.load_context()
         for location in (0, 3):
             bpy.ops.mesh.primitive_cube_add(location=(location, 0, 0))
@@ -407,9 +400,39 @@ class Checker:
         expect(len(names) == 1, f"Expected one node name, got {names}")
         expect(len(load_context.get_containers()) == 2,
                "Load context lists one of two loaded containers")
-        containers = list(self.load_context().get_containers().values())
-        expect(len(containers) == 2, "Listed one of two containers")
-        expect_success(load_context.update_containers(containers, -1), "Update")
+        containers = sorted(
+            self.load_context().get_containers().values(),
+            key=lambda container: container.id,
+        )
+        ids = [container.id for container in containers]
+        expect(
+            ids == sorted(
+                f"{material.name}/{next(iter(names))}"
+                for material in bpy.data.materials
+            ),
+            f"Unexpected container ids {ids}",
+        )
+        expect_success(
+            load_context.change_representations(
+                [(containers[0], contexts[-1])]
+            ),
+            "Update",
+        )
+        images = [
+            container.transient_data["node"].image.filepath
+            for container in containers
+        ]
+        expect(images[0] != images[1], "Update changed both image nodes")
+        representations = sorted(
+            container.representation_id
+            for container in self.load_context().get_containers().values()
+        )
+        expect(
+            representations == sorted([
+                context.representation_id, contexts[-1].representation_id
+            ]),
+            "Update changed both containers",
+        )
         expect_success(load_context.remove_containers(containers), "Remove")
         expect(not scene_records(), "Containers left after remove")
 
@@ -517,6 +540,7 @@ class Checker:
 
     def check_action(self):
         from ayon_core.pipeline.load import LoadItem
+        from ayon_blender.api.constants import AYON_PROPERTY
 
         base = self.contexts("modelMain", "blend")[-1]
         contexts = [
@@ -542,16 +566,16 @@ class Checker:
         )
         expect_success(result, "Load")
         container = result.containers[0]
-        action = container["action"]
+        collection = container.transient_data["node"]
+        action = collection[AYON_PROPERTY]["action"]
         expect(action.library is not None, "Action is not linked")
 
         result = load_context.change_representations(
             [(container, contexts[1])]
         )
         expect_success(result, "Update")
-        # Reloading the library replaces the action datablock, the
-        #   container must hold the new one
-        frames = container["action"].frame_range[1]
+        # Reloading the library replaces the action datablock
+        frames = collection[AYON_PROPERTY]["action"].frame_range[1]
         expect(frames == 20, f"Action not reloaded, ends at {frames}")
 
         result = load_context.remove_containers([container])
@@ -858,7 +882,6 @@ def main():
         )
         print(
             f"{counts['PASS']}/{len(checker.results)} checks passed,"
-            f" {counts['KNOWN']} failed on bugs develop has too,"
             f" {counts['SKIP']} skipped",
             flush=True,
         )

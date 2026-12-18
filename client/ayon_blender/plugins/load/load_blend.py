@@ -255,12 +255,12 @@ class BlendLoader(plugin.BlenderLoadPlugin):
 
         The asset group is loaded again, so the container is replaced.
         """
-        group_name = container["objectName"]
+        group_name = container.scene_identifier
         asset_group = bpy.data.objects.get(group_name)
         libpath = Path(self.filepath_from_context(context)).as_posix()
 
         assert asset_group, (
-            f"The asset is not loaded: {container['objectName']}"
+            f"The asset is not loaded: {container.scene_identifier}"
         )
 
         transform = asset_group.matrix_basis.copy()
@@ -348,7 +348,7 @@ class BlendLoader(plugin.BlenderLoadPlugin):
 
         The members are removed from the parent containers.
         """
-        group_name = container["objectName"]
+        group_name = container.scene_identifier
         asset_group = bpy.data.objects.get(group_name)
         if asset_group is None:
             self.log.warning(

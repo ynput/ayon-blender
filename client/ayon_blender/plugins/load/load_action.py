@@ -112,15 +112,13 @@ class BlendActionLoader(plugin.BlenderLoadPlugin):
         Warning:
             No nested collections are supported at the moment!
         """
-        collection = container["node"]
+        collection = container.transient_data["node"]
         libpath = self.filepath_from_context(context)
-        action = container["action"]
+        action = collection[AYON_PROPERTY]["action"]
         if action.library:
             action.library.name = os.path.basename(libpath)
             action.library.filepath = libpath
             action.library.reload()
-            # Reloading replaces the action, its users point to the new one
-            container["action"] = collection[AYON_PROPERTY]["action"]
 
         metadata_update(
             collection, {"representation": context.representation_id}
@@ -134,11 +132,11 @@ class BlendActionLoader(plugin.BlenderLoadPlugin):
         """
 
         collection = bpy.data.collections.get(
-            container["objectName"]
+            container.scene_identifier
         )
         if not collection:
             return
 
-        action = container["action"]
+        action = collection[AYON_PROPERTY]["action"]
         bpy.data.actions.remove(action)
         bpy.data.collections.remove(collection)

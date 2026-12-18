@@ -175,22 +175,22 @@ class FbxModelLoader(plugin.BlenderLoadPlugin):
             No nested collections are supported at the moment!
         """
         repre_entity = context.representation_entity
-        object_name = container["objectName"]
+        object_name = container.scene_identifier
         asset_group = bpy.data.objects.get(object_name)
         libpath = Path(self.filepath_from_context(context))
         extension = libpath.suffix.lower()
 
         self.log.info(
             "Container: %s\nRepresentation: %s",
-            pformat(container.scene_data, indent=2),
+            pformat(container.transient_data["host_record"], indent=2),
             pformat(repre_entity, indent=2),
         )
 
         assert asset_group, (
-            f"The asset is not loaded: {container['objectName']}"
+            f"The asset is not loaded: {container.scene_identifier}"
         )
         assert libpath, (
-            "No existing library file found for {container['objectName']}"
+            "No existing library file found for {container.scene_identifier}"
         )
         assert libpath.is_file(), (
             f"The file doesn't exist: {libpath}"
@@ -248,7 +248,7 @@ class FbxModelLoader(plugin.BlenderLoadPlugin):
             No nested collections are supported at the moment!
         """
         def _get_datablocks(container):
-            asset_group = bpy.data.objects.get(container["objectName"])
+            asset_group = bpy.data.objects.get(container.scene_identifier)
             if not asset_group:
                 return set()
             return self._get_datablocks(asset_group) | {asset_group}

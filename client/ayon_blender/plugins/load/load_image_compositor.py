@@ -54,7 +54,7 @@ class LoadImageCompositor(plugin.BlenderLoadPlugin):
 
     def remove(self, container: ContainerItem) -> None:
         """Remove the image comp node"""
-        img_comp_node = container["node"]
+        img_comp_node = container.transient_data["node"]
         image: Optional[bpy.types.Image] = img_comp_node.image
 
         # Delete the compositor node
@@ -69,7 +69,7 @@ class LoadImageCompositor(plugin.BlenderLoadPlugin):
     ) -> None:
         """Update the image comp node to new context version."""
         path = self.filepath_from_context(context)
-        img_comp_node = container["node"]
+        img_comp_node = container.transient_data["node"]
 
         old_image: Optional[bpy.types.Image] = img_comp_node.image
 

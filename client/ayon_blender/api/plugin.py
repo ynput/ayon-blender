@@ -1,11 +1,12 @@
 """Shared functionality for pipeline plugins for Blender."""
 from __future__ import annotations
 
+import collections
 import contextlib
 import itertools
 import os
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
 import pyblish.api
 import bpy
@@ -34,6 +35,7 @@ from .pipeline import (
     convert_avalon_instances,
     get_ayon_container,
     containerise,
+    ls,
     parse_container,
 )
 from .constants import (
@@ -791,8 +793,10 @@ class BlenderLoader(LoaderPlugin):
 class BlenderLoadPlugin(LoadPlugin):
     """Base class for Blender load plugins.
 
-    'BlenderHost.get_containers' lists the scene once for all plugins.
-        Each operation is one undo step, see 'BlenderHost.load_operation'.
+    A container is a node with AYON container metadata, identified by its
+        name. The scene is listed once for all plugins, see
+        'collect_containers'. Each operation is one undo step, see
+        'BlenderHost.load_operation'.
     """
     skip_discovery = True
     settings_category = "blender"
@@ -839,11 +843,62 @@ class BlenderLoadPlugin(LoadPlugin):
             data["create_context"] = create_context
         return create_context
 
-    def container_from_node(self, node) -> Optional[ContainerItem]:
-        """Container of a node with container metadata."""
-        return self.load_context.container_from_host_record(
-            parse_container(node)
+    def collect_containers(self) -> list[ContainerItem]:
+        return [
+            self.container_from_record(record)
+            for record in self.get_container_records()
+        ]
+
+    def get_container_records(self) -> list[dict[str, Any]]:
+        """'ls()' records of the containers of this plugin.
+
+        The scene is listed once per collection for all plugins.
+        """
+        data = self.load_context.collection_shared_data
+        records_by_loader = data.get("blender_containers")
+        if records_by_loader is None:
+            records_by_loader = collections.defaultdict(list)
+            for record in ls():
+                records_by_loader[record.get("loader")].append(record)
+            data["blender_containers"] = records_by_loader
+        return records_by_loader.get(self.identifier, [])
+
+    def container_from_record(
+        self,
+        record: dict[str, Any],
+        scene_identifier: Optional[str] = None,
+    ) -> ContainerItem:
+        """Container of an 'ls()' record.
+
+        The node is kept as 'node', the record as 'host_record' for
+            inventory actions.
+
+        Args:
+            record (dict[str, Any]): Record of the container's node.
+            scene_identifier (Optional[str]): Identifier, when the node's
+                name is not unique in the scene.
+
+        Returns:
+            ContainerItem: Container of the node.
+
+        """
+        return ContainerItem(
+            load_plugin_identifier=self.identifier,
+            scene_identifier=scene_identifier or record["objectName"],
+            project_name=(
+                record.get("project_name")
+                or self.load_context.get_project_name()
+            ),
+            representation_id=record["representation"],
+            label=record["name"],
+            namespace=record["namespace"],
+            version_locked=bool(record.get("version_locked")),
+            transient_data={"node": record["node"], "host_record": record},
         )
+
+    def container_from_node(self, node) -> ContainerItem:
+        """Container of a node with container metadata."""
+        return self.container_from_record(parse_container(node))
 
     def containerise(
         self,

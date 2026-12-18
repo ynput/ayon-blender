@@ -902,19 +902,6 @@ def parse_container(container: bpy.types.Collection,
     return data
 
 
-def parse_shader_node_container(
-    material: bpy.types.Material, node: bpy.types.ShaderNode
-) -> Dict:
-    """Return the container data of a shader node of a material.
-
-    Node names are unique per node tree only, so the material name is part
-        of its scene identifier.
-    """
-    data = parse_container(node)
-    data["scene_identifier"] = f"{material.name}/{node.name}"
-    return data
-
-
 def ls() -> Iterator:
     """List containers from active Blender scene.
 
@@ -967,7 +954,7 @@ def ls() -> Iterator:
             if ayon_shader_node.get("id") not in container_ids:
                 continue
 
-            yield parse_shader_node_container(material, shader_node)
+            yield parse_container(shader_node)
 
 
 def publish():

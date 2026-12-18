@@ -13,6 +13,7 @@ from ayon_core.pipeline.load import (
     RepresentationContext,
 )
 from ayon_blender.api import plugin
+from ayon_blender.api.constants import AYON_PROPERTY
 
 from ayon_blender.api.plugin_load import (
     add_override,
@@ -80,7 +81,7 @@ class BlendLinkLoader(plugin.BlenderLoadPlugin):
         for index, item in enumerate(items):
             container, context = item
             try:
-                collection = container["node"]
+                collection = container.transient_data["node"]
                 library = None
                 if collection.children:
                     library = self._get_library_from_collection(
@@ -113,7 +114,7 @@ class BlendLinkLoader(plugin.BlenderLoadPlugin):
         for (container, context), result in zip(items, results):
             if result.success:
                 metadata_update(
-                    container["node"],
+                    container.transient_data["node"],
                     {"representation": context.representation_id}
                 )
         return results
@@ -144,8 +145,9 @@ class BlendLinkLoader(plugin.BlenderLoadPlugin):
         self, container: ContainerItem
     ) -> tuple[set, Optional[bpy.types.Library]]:
         """Datablocks to remove for a container, and its library."""
-        collection = container["node"]
-        target_name = f"{container['namespace']}_{container['name']}"
+        collection = container.transient_data["node"]
+        metadata = collection[AYON_PROPERTY]
+        target_name = f"{metadata['namespace']}_{metadata['name']}"
         # Remove the container collection
         datablocks = {collection}
         # The container's data is nested (container -> local container or

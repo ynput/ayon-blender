@@ -128,12 +128,12 @@ class BlendSceneLoader(plugin.BlenderLoadPlugin):
 
         The asset group is loaded again, so the container is replaced.
         """
-        group_name = container["objectName"]
+        group_name = container.scene_identifier
         asset_group = bpy.data.collections.get(group_name)
         libpath = Path(self.filepath_from_context(context)).as_posix()
 
         assert asset_group, (
-            f"The asset is not loaded: {container['objectName']}"
+            f"The asset is not loaded: {container.scene_identifier}"
         )
 
         # Get the parents of the members of the asset group, so we can
@@ -206,7 +206,7 @@ class BlendSceneLoader(plugin.BlenderLoadPlugin):
         )
 
     def _get_remove_datablocks(self, container: ContainerItem) -> set:
-        group_name = container["objectName"]
+        group_name = container.scene_identifier
         asset_group = bpy.data.collections.get(group_name)
 
         members = set(asset_group.get(AYON_PROPERTY).get("members", []))

@@ -331,7 +331,7 @@ class CacheModelLoader(plugin.BlenderLoadPlugin):
         Warning:
             No nested collections are supported at the moment!
         """
-        object_name = container["objectName"]
+        object_name = container.scene_identifier
         asset_group = bpy.data.objects.get(object_name)
         libpath = Path(self.filepath_from_context(context))
         extension = libpath.suffix.lower()
@@ -363,7 +363,7 @@ class CacheModelLoader(plugin.BlenderLoadPlugin):
 
         if extension in {".usd", ".usda", ".usdc"}:
             # Special behavior for USD files
-            options = container.get("options", {})
+            options = metadata.get("options", {})
             mat = asset_group.matrix_basis.copy()
             bpy.data.batch_remove(self._get_datablocks(asset_group))
 
@@ -390,7 +390,7 @@ class CacheModelLoader(plugin.BlenderLoadPlugin):
             No nested collections are supported at the moment!
         """
         def _get_datablocks(container):
-            asset_group = bpy.data.objects.get(container["objectName"])
+            asset_group = bpy.data.objects.get(container.scene_identifier)
             if not asset_group:
                 return set()
             return self._get_datablocks(asset_group) | {asset_group}

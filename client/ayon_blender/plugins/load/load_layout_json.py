@@ -10,10 +10,7 @@ from typing import Optional
 import bpy
 import ayon_api
 
-from ayon_core.pipeline import (
-    AYON_CONTAINER_ID,
-    AVALON_CONTAINER_ID,
-)
+from ayon_core.pipeline import AYON_CONTAINER_ID
 from ayon_core.pipeline.load import (
     ContainerItem,
     LoadItem,
@@ -25,10 +22,7 @@ from ayon_blender.api.constants import (
     VALID_EXTENSIONS
 )
 from ayon_blender.api import plugin
-from ayon_blender.api.pipeline import (
-    add_to_ayon_container,
-    get_ayon_property,
-)
+from ayon_blender.api.pipeline import add_to_ayon_container
 
 
 class JsonLayoutLoader(plugin.BlenderLoadPlugin):
@@ -47,11 +41,7 @@ class JsonLayoutLoader(plugin.BlenderLoadPlugin):
     def _remove(self, asset_group):
         containers = []
         for obj in asset_group.children:
-            if get_ayon_property(obj).get("id") not in {
-                AYON_CONTAINER_ID, AVALON_CONTAINER_ID
-            }:
-                continue
-            container = self.container_from_node(obj)
+            container = self.load_context.get_container_by_id(obj.name)
             if container is not None:
                 containers.append(container)
 
@@ -208,22 +198,22 @@ class JsonLayoutLoader(plugin.BlenderLoadPlugin):
         case though.
         """
         repre_entity = context.representation_entity
-        object_name = container["objectName"]
+        object_name = container.scene_identifier
         asset_group = bpy.data.objects.get(object_name)
         libpath = Path(self.filepath_from_context(context))
         extension = libpath.suffix.lower()
 
         self.log.info(
             "Container: %s\nRepresentation: %s",
-            pformat(container.scene_data, indent=2),
+            pformat(container.transient_data["host_record"], indent=2),
             pformat(repre_entity, indent=2),
         )
 
         assert asset_group, (
-            f"The asset is not loaded: {container['objectName']}"
+            f"The asset is not loaded: {container.scene_identifier}"
         )
         assert libpath, (
-            "No existing library file found for {container['objectName']}"
+            "No existing library file found for {container.scene_identifier}"
         )
         assert libpath.is_file(), (
             f"The file doesn't exist: {libpath}"
@@ -310,7 +300,7 @@ class JsonLayoutLoader(plugin.BlenderLoadPlugin):
         Arguments:
             container (ContainerItem): Container to remove.
         """
-        object_name = container["objectName"]
+        object_name = container.scene_identifier
         asset_group = bpy.data.objects.get(object_name)
 
         if not asset_group:

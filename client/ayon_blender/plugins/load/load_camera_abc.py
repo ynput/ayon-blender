@@ -144,15 +144,15 @@ class AbcCameraLoader(plugin.BlenderLoadPlugin):
         Warning:
             No nested collections are supported at the moment!
         """
-        object_name = container["objectName"]
+        object_name = container.scene_identifier
         asset_group = bpy.data.objects.get(object_name)
         libpath = Path(self.filepath_from_context(context))
         extension = libpath.suffix.lower()
 
         assert asset_group, (
-            f"The asset is not loaded: {container['objectName']}")
+            f"The asset is not loaded: {container.scene_identifier}")
         assert libpath, (
-            f"No existing library file found for {container['objectName']}")
+            f"No existing library file found for {container.scene_identifier}")
         assert libpath.is_file(), f"The file doesn't exist: {libpath}"
         assert extension in VALID_EXTENSIONS, (
             f"Unsupported file: {libpath}")
@@ -218,7 +218,7 @@ class AbcCameraLoader(plugin.BlenderLoadPlugin):
             No nested collections are supported at the moment!
         """
         def _get_datablocks(container):
-            asset_group = bpy.data.objects.get(container["objectName"])
+            asset_group = bpy.data.objects.get(container.scene_identifier)
             if not asset_group:
                 return set()
             return self._get_datablocks(asset_group) | {asset_group}
