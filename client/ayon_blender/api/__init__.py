@@ -14,7 +14,7 @@ from .pipeline import (
 )
 
 from .plugin import (
-    Creator,
+    BlenderCreator,
 )
 
 from .workio import (
@@ -23,7 +23,6 @@ from .workio import (
     current_file,
     has_unsaved_changes,
     file_extensions,
-    work_root,
 )
 
 from .lib import (
@@ -49,7 +48,7 @@ __all__ = [
     "containerise",
     "BlenderHost",
 
-    "Creator",
+    "BlenderCreator",
 
     # Workfiles API
     "open_file",
@@ -57,7 +56,6 @@ __all__ = [
     "current_file",
     "has_unsaved_changes",
     "file_extensions",
-    "work_root",
 
     # Utility functions
     "maintained_selection",
