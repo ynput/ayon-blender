@@ -95,6 +95,7 @@ class JsonLayoutLoader(plugin.BlenderLoadPlugin):
                 action = actions.get(instance_name, None)
 
             options = {
+                'namespace': instance_name,
                 'parent': asset_group,
                 'transform': element.get('transform'),
                 'action': action,
@@ -107,23 +108,20 @@ class JsonLayoutLoader(plugin.BlenderLoadPlugin):
                     '')) + "." + element.get('animation')
 
             element_items.append(
-                (identifier, element.get('reference'), instance_name, options)
+                (identifier, element.get('reference'), options)
             )
 
         contexts_by_repre_id = self.load_context.get_representation_contexts(
-            {repre_id for _, repre_id, _, _ in element_items}
+            {repre_id for _, repre_id, _ in element_items}
         )
         items_by_identifier = collections.defaultdict(list)
-        for identifier, repre_id, instance_name, options in element_items:
+        for identifier, repre_id, options in element_items:
             context = contexts_by_repre_id.get(repre_id)
             if context is None:
                 self.log.error(f"Representation '{repre_id}' not found")
                 continue
             items_by_identifier[identifier].append(LoadItem(
-                context,
-                options=options,
-                parent_id=asset_group.name,
-                namespace=instance_name,
+                context, options=options, parent_id=asset_group.name
             ))
 
         for identifier, items in items_by_identifier.items():

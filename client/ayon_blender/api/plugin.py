@@ -813,7 +813,8 @@ class BlenderLoadPlugin(LoadPlugin):
         """Namespace and group name of a new container.
 
         The group name is unique among the containers in the scene, so is
-            the namespace unless the caller asked for one.
+            the namespace unless the 'namespace' option asks for one, e.g. a
+            layout naming its elements.
 
         Returns:
             tuple[str, str]: Namespace and group name.
@@ -823,7 +824,9 @@ class BlenderLoadPlugin(LoadPlugin):
         folder_name = context.folder_entity["name"]
         product_name = context.product_name
         unique_number = get_unique_number(folder_name, product_name)
-        namespace = item.namespace or f"{folder_name}_{unique_number}"
+        namespace = (
+            item.options.get("namespace") or f"{folder_name}_{unique_number}"
+        )
         group_name = prepare_scene_name(
             folder_name, product_name, unique_number
         )
