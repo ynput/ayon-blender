@@ -8,30 +8,6 @@ from ayon_server.settings import (
 from pydantic import validator
 
 
-def validate_json_dict(value):
-    if not value.strip():
-        return "{}"
-    try:
-        converted_value = json.loads(value)
-        success = isinstance(converted_value, dict)
-    except json.JSONDecodeError:
-        success = False
-
-    if not success:
-        raise BadRequestException(
-            "Presets can't be parsed as a JSON object"
-        )
-    return value
-
-
-def get_color_depth_enum():
-    return [
-        {"label": "8", "value": "8"},
-        {"label": "16", "value": "16"},
-        {"label": "32", "value": "32"},
-    ]
-
-
 def get_shading_type_enum():
     return [
         {"label": "Material", "value": "material"},
@@ -81,7 +57,7 @@ def get_matcap_light_enum():
         {"label": "Side", "value": "basic_side.exr"},
         {"label": "Brush Thumbnail Preview",
          "value": "brush_thumbnail_preview.exr"},
-        {"label": "Ceramic Black", "value": "ceramic_black.exr"},
+        {"label": "Ceramic Dark", "value": "ceramic_dark.exr"},
         {"label": "Ceramic LightBulb", "value": "ceramic_lightbulb.exr"},
         {"label": "Check Gradient", "value": "check_gradient.exr"},
         {"label": "Check Normal", "value": "check_normal+y.exr"},
@@ -123,10 +99,24 @@ def get_color_type_enum():
     ]
 
 
-def get_color_mode_enum():
+def get_png_color_mode_enum():
     return [
         {"label": "RGB", "value": "RGB"},
         {"label": "RGBA", "value": "RGBA"},
+        {"label": "BW", "value": "BW"},
+    ]
+
+
+def get_png_color_depth_enum():
+    return [
+        {"label": "8", "value": "8"},
+        {"label": "16", "value": "16"},
+    ]
+
+
+def get_jpeg_color_mode_enum():
+    return [
+        {"label": "RGB", "value": "RGB"},
         {"label": "BW", "value": "BW"},
     ]
 
@@ -135,14 +125,6 @@ def get_file_format_enum():
     return [
         {"label": "png", "value": "png"},
         {"label": "jpeg", "value": "jpeg"},
-    ]
-
-
-def get_color_bit_depth_enum():
-    return [
-        {"label": "8", "value": "8"},
-        {"label": "16", "value": "16"},
-        {"label": "32", "value": "32"},
     ]
 
 
@@ -162,24 +144,57 @@ def get_shading_render_pass_enum():
     ]
 
 
+class PNGImageSetting(BaseSettingsModel):
+    _layout = "expanded"
+    color_mode: str = SettingsField(
+        "RGB",
+        title="Color Mode",
+        enum_resolver=get_png_color_mode_enum,
+    )
+    color_depth: str = SettingsField(
+        "8",
+        title="Color Depth",
+        enum_resolver=get_png_color_depth_enum,
+    )
+    compression: int = SettingsField(
+        15,
+        title="Compression",
+        ge=0,
+        le=100,
+    )
+
+
+class JPEGImageSetting(BaseSettingsModel):
+    _layout = "expanded"
+    color_mode: str = SettingsField(
+        "RGB",
+        title="Color Mode",
+        enum_resolver=get_jpeg_color_mode_enum,
+    )
+    quality: int = SettingsField(
+        90,
+        title="Quality",
+        ge=0,
+        le=100,
+    )
+
+
 class ImageSetting(BaseSettingsModel):
     _layout = "expanded"
     file_format: str = SettingsField(
         "png",
         title="File Format",
-        enum_resolver=get_file_format_enum
+        enum_resolver=get_file_format_enum,
+        conditional_enum=True,
     )
-    color_mode: str = SettingsField(
-        "RGB",
-        title="Color Mode",
-        enum_resolver=get_color_mode_enum
+    png: PNGImageSetting = SettingsField(
+        default_factory=PNGImageSetting,
+        title="PNG",
     )
-    color_depth: str = SettingsField(
-        "8",
-        title="Color Depth",
-        enum_resolver=get_color_bit_depth_enum
+    jpeg: JPEGImageSetting = SettingsField(
+        default_factory=JPEGImageSetting,
+        title="JPEG",
     )
-    compression: int = SettingsField(15, title="Compression")
 
 
 class OverlaySetting(BaseSettingsModel):
@@ -204,15 +219,6 @@ class OverlaySetting(BaseSettingsModel):
     show_bones: bool = SettingsField(False, title="Show Bones")
 
 
-class HDRIStudioLightModel(BaseSettingsModel):
-    _layout = "expanded"
-    studio_light: str = SettingsField(
-        "forest.exr",
-        title="HDRI Studio Light",
-        enum_resolver=get_hdri_studio_light_enum
-    )
-
-
 class StudioLightModel(BaseSettingsModel):
     _layout = "expanded"
     studio_light: str = SettingsField(
@@ -221,13 +227,15 @@ class StudioLightModel(BaseSettingsModel):
         enum_resolver=get_studio_light_enum
     )
 
+
 class FlatLightModel(BaseSettingsModel):
     _layout = "expanded"
     studio_light: str = SettingsField(
-        "DEFAULT",
+        "Default",
         title="Flat Light",
         enum_resolver=get_flat_enum
     )
+
 
 class MatcapModel(BaseSettingsModel):
     _layout = "expanded"
@@ -240,14 +248,10 @@ class MatcapModel(BaseSettingsModel):
 
 class MaterialModeSettings(BaseSettingsModel):
     _layout = "expanded"
-    light: str = SettingsField(
-        "studio",
-        title="Light",
-        enum_resolver=get_shading_light_enum,
-        conditional_enum=True
-    )
-    studio: StudioLightModel = SettingsField(
-        default_factory=StudioLightModel, title="Studio"
+    studio_light: str = SettingsField(
+        "forest.exr",
+        title="HDRI Studio Light",
+        enum_resolver=get_hdri_studio_light_enum,
     )
 
 class SolidModeSettings(BaseSettingsModel):
@@ -346,8 +350,10 @@ class CapturePresetSetting(BaseSettingsModel):
         section="Camera Options"
     )
     additional_presets: str = SettingsField(
-        "{}", title="Additional Presets",
-        widget="textarea"
+        "{}",
+        title="Additional Presets",
+        widget="textarea",
+        syntax="json",
     )
 
     @validator("additional_presets")
@@ -401,10 +407,6 @@ class ExtractPlayblastModel(BaseSettingsModel):
         default_factory=list,
         title="Profiles"
     )
-
-    @validator("presets")
-    def validate_json(cls, value):
-        return validate_json_dict(value)
 
 
 
@@ -509,25 +511,31 @@ DEFAULT_THUMBNAIL_SETTING = {
             "product_base_types": ["model", "review"],
             "presets": {
                 "image_settings": {
-                    "file_format": "PNG",
-                    "color_mode": "RGB",
-                    "color_depth": "8",
-                    "compression": 15
+                    "file_format": "png",
+                    "png": {
+                        "color_mode": "RGB",
+                        "color_depth": "8",
+                        "compression": 15,
+                    },
                 },
                 "resolution": {
                     "width": 1920,
                     "height": 1080,
-                    "maintain_aspect_ratio": True
+                    "maintain_aspect_ratio": True,
                 },
                 "display_options": {
                     "shading": {
-                        "light": "STUDIO",
-                        "studio_light": "Default",
-                        "type": "SOLID",
+                        "type": "solid",
+                        "solid": {
+                            "light": "studio",
+                            "studio": {
+                                "studio_light": "Default",
+                            },
+                        },
                         "color_type": "OBJECT",
                         "show_xray": False,
                         "show_shadows": False,
-                        "show_cavity": True
+                        "show_cavity": True,
                     },
                     "overlay": {
                         "show_overlays": False,
@@ -536,6 +544,8 @@ DEFAULT_THUMBNAIL_SETTING = {
                         "show_axis_x": False,
                         "show_axis_y": False,
                         "show_axis_z": False,
+                        "show_wireframes": False,
+                        "wireframe_opacity": 1.0,
                         "show_text": False,
                         "show_stats": False,
                         "show_cursor": False,
@@ -545,8 +555,12 @@ DEFAULT_THUMBNAIL_SETTING = {
                         "show_outline_selected": False,
                         "show_motion_paths": False,
                         "show_object_origins": False,
-                        "show_bones": False
-                    }
+                        "show_bones": False,
+                    },
+                    "show_gizmo": False,
+                },
+                "camera_options": {
+                    "background_images": False,
                 },
                 "additional_presets": "{}",
             },
@@ -558,25 +572,31 @@ DEFAULT_THUMBNAIL_SETTING = {
             "product_base_types": ["rig"],
             "presets": {
                 "image_settings": {
-                    "file_format": "PNG",
-                    "color_mode": "RGB",
-                    "color_depth": "8",
-                    "compression": 15
+                    "file_format": "png",
+                    "png": {
+                        "color_mode": "RGB",
+                        "color_depth": "8",
+                        "compression": 15,
+                    },
                 },
                 "resolution": {
                     "width": 1920,
                     "height": 1080,
-                    "maintain_aspect_ratio": True
+                    "maintain_aspect_ratio": True,
                 },
                 "display_options": {
                     "shading": {
-                        "light": "STUDIO",
-                        "studio_light": "Default",
-                        "type": "SOLID",
+                        "type": "solid",
+                        "solid": {
+                            "light": "studio",
+                            "studio": {
+                                "studio_light": "Default",
+                            },
+                        },
                         "color_type": "OBJECT",
                         "show_xray": True,
                         "show_shadows": False,
-                        "show_cavity": True
+                        "show_cavity": False,
                     },
                     "overlay": {
                         "show_overlays": True,
@@ -585,6 +605,8 @@ DEFAULT_THUMBNAIL_SETTING = {
                         "show_axis_x": False,
                         "show_axis_y": False,
                         "show_axis_z": False,
+                        "show_wireframes": False,
+                        "wireframe_opacity": 1.0,
                         "show_text": False,
                         "show_stats": False,
                         "show_cursor": False,
@@ -594,8 +616,12 @@ DEFAULT_THUMBNAIL_SETTING = {
                         "show_outline_selected": False,
                         "show_motion_paths": False,
                         "show_object_origins": False,
-                        "show_bones": True
-                    }
+                        "show_bones": True,
+                    },
+                    "show_gizmo": False,
+                },
+                "camera_options": {
+                    "background_images": False,
                 },
                 "additional_presets": "{}",
             },

@@ -85,7 +85,10 @@ class ExtractThumbnail(plugin.BlenderExtractor):
         with maintained_time():
             path = capture(**preset)
 
-        thumbnail = os.path.basename(self._fix_output_path(path, extensions))
+        output_path = self._fix_output_path(path, extensions)
+        if not output_path:
+            raise PublishError("Playblast did not produce a thumbnail output.")
+        thumbnail = os.path.basename(output_path)
         extension = os.path.splitext(thumbnail)[1].lstrip(".").lower()
 
         self.log.debug(f"thumbnail: {thumbnail}")

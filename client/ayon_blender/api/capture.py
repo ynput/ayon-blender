@@ -228,28 +228,48 @@ def _normalized_shading_options(shading_options):
 
     shading_type = shading.get("type")
     if shading_type:
-        shading_type = str(shading_type)
-        shading["type"] = shading_type.upper()
+        shading_type = str(shading_type).upper()
+        shading["type"] = shading_type
 
-        # The docstring nests per-type and per-light options under
-        # the selected shading type's name (e.g. shading["material"]).
         type_options = shading.get(shading_type.lower())
         if isinstance(type_options, dict):
             light = type_options.get("light")
             if light:
-                light = str(light)
-                shading["light"] = light.upper()
+                light = str(light).upper()
+                shading["light"] = light
                 light_options = type_options.get(light.lower())
                 if isinstance(light_options, dict):
                     studio_light = light_options.get("studio_light")
                     if studio_light:
                         shading["studio_light"] = studio_light
+            elif type_options.get("studio_light"):
+                shading["studio_light"] = type_options["studio_light"]
 
     # Drop the nested per-type entries so the result matches "after"
     for key in SHADING_TYPES:
         shading.pop(key, None)
 
-    return shading
+    resolved_type = str(shading.get("type") or "").upper()
+    if resolved_type == "WIREFRAME":
+        shading.pop("light", None)
+        shading.pop("studio_light", None)
+    elif (
+        resolved_type == "SOLID"
+        and str(shading.get("light") or "").upper() == "FLAT"
+    ):
+        shading.pop("studio_light", None)
+    elif resolved_type in {"MATERIAL", "RENDERED"}:
+        shading.pop("light", None)
+        studio_light = shading.get("studio_light")
+        if studio_light is not None and not str(studio_light).endswith(".exr"):
+            shading.pop("studio_light", None)
+
+    ordered = {}
+    for key in ("type", "light", "studio_light"):
+        if key in shading:
+            ordered[key] = shading.pop(key)
+    ordered.update(shading)
+    return ordered
 
 
 def restore_global_view(window):
@@ -356,7 +376,7 @@ def applied_render_options(window, options):
     for opt in options.copy():
         try:
             original[opt] = getattr(render, opt)
-        except ValueError:
+        except (ValueError, AttributeError):
             options.pop(opt)
 
     # Apply settings
@@ -380,17 +400,18 @@ def applied_image_settings(window, options):
     # Enforce order to certain attributes, because the first value may
     # influence what can be set as the second value
     order = ["media_type", "file_format", "color_mode", "color_depth"]
-    for key in order:
-        if key in options:
-            # Pop them and re-add them at the end
-            options[key] = options.pop(key)
+    ordered_options = {
+        key: options.pop(key) for key in order if key in options
+    }
+    ordered_options.update(options)
+    options = ordered_options
 
     # Store current image settings
     original = {}
     for opt in options.copy():
         try:
             original[opt] = getattr(render.image_settings, opt)
-        except ValueError:
+        except (ValueError, AttributeError):
             options.pop(opt)
 
     # Store current ffmpeg settings
@@ -398,7 +419,7 @@ def applied_image_settings(window, options):
     for opt in ffmpeg.copy():
         try:
             original_ffmpeg[opt] = getattr(render.ffmpeg, opt)
-        except ValueError:
+        except (ValueError, AttributeError):
             ffmpeg.pop(opt)
 
     # Apply image settings
