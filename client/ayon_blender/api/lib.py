@@ -1,6 +1,9 @@
 import contextlib
 import hashlib
 import importlib
+import json
+import logging
+import copy
 import os
 import traceback
 from typing import Dict, Iterable, List, Optional, Union
@@ -10,6 +13,7 @@ import bpy
 from ayon_core.lib import BoolDef, Logger, NumberDef, UILabelDef
 from ayon_core.pipeline import registered_host
 from ayon_core.pipeline.create import CreateContext
+from ayon_core.lib.profiles_filtering import filter_profiles
 
 from . import pipeline
 from .constants import AYON_PROPERTY
@@ -1185,3 +1189,195 @@ def get_library_by_filepath(filepath: str) -> Optional[bpy.types.Library]:
         if _normalize(library.filepath) == filepath:
             return library
     return None
+
+
+def _normalize_image_settings(image_settings: dict) -> dict:
+    """Flatten conditional image settings and drop incompatible keys."""
+    if not isinstance(image_settings, dict):
+        return {}
+
+    normalized = copy.deepcopy(image_settings)
+    nested_png = normalized.pop("png", None)
+    nested_jpeg = normalized.pop("jpeg", None)
+
+    raw_format = str(normalized.get("file_format") or "").lower()
+    if raw_format in {"jpg", "jpeg"}:
+        fmt = "JPEG"
+    elif raw_format == "png":
+        fmt = "PNG"
+    elif raw_format:
+        fmt = raw_format.upper()
+    else:
+        fmt = ""
+
+    if fmt:
+        normalized["file_format"] = fmt
+
+    if fmt == "JPEG":
+        if isinstance(nested_jpeg, dict):
+            normalized.update(nested_jpeg)
+        normalized.pop("compression", None)
+        depth = normalized.get("color_depth")
+        if depth is not None and str(depth) != "8":
+            normalized.pop("color_depth", None)
+        if normalized.get("color_mode") == "RGBA":
+            normalized["color_mode"] = "RGB"
+    elif fmt == "PNG":
+        if isinstance(nested_png, dict):
+            normalized.update(nested_png)
+        normalized.pop("quality", None)
+        if str(normalized.get("color_depth") or "") == "32":
+            normalized["color_depth"] = "16"
+
+    return normalized
+
+
+def get_capture_preset(
+    task_name: str,
+    task_type: str,
+    product_name: str,
+    product_base_type: str,
+    project_settings: dict,
+    class_name: str,
+    log: Optional["logging.Logger"] = None,
+) -> dict:
+    """Get capture preset for playblasting.
+    If `product_base_type` is provided, it will be used as an additional
+    filtering criterion. Logic for transitioning from old style capture preset
+    to new capture preset profiles.
+
+    Args:
+        task_name (str): Task name.
+        task_type (str): Task type.
+        product_name (str): Product name.
+        product_base_type (str): Product base type.
+        project_settings (dict): Project settings.
+        class_name (str): Class name for the plugin settings.
+        log (logging.Logger, optional): Logging object.
+    Returns:
+        dict: The capture preset for playblasting.
+    """
+    if log is None:
+        log = Logger.get_logger(__name__)
+
+    capture_preset = None
+    filtering_criteria = {
+        "task_names": task_name,
+        "task_types": task_type,
+        "product_names": product_name,
+        "product_base_types": product_base_type,
+    }
+
+    plugin_settings = project_settings["blender"]["publish"][class_name]
+    # Get profiles from plugin settings
+    profiles = plugin_settings.get("profiles") or []
+    profile = {}
+    if profiles:
+        profile = filter_profiles(
+            profiles,
+            key_values=filtering_criteria,
+            logger=log,
+        ) or {}
+        presets = profile.get("presets") or {}
+        if presets:
+            capture_preset = copy.deepcopy(presets)
+            capture_preset["image_settings"] = _normalize_image_settings(
+                capture_preset.get("image_settings") or {}
+            )
+            capture_preset = add_additional_presets(
+                capture_preset, log=log
+            )
+            capture_preset["image_settings"] = _normalize_image_settings(
+                capture_preset.get("image_settings") or {}
+            )
+        else:
+            log.warning(
+                f"No matching profile found for {class_name}; "
+                "falling back to deprecated presets."
+            )
+    else:
+        log.warning(
+            f"No profiles present for {class_name}; "
+            "falling back to deprecated presets."
+        )
+
+    # backward compatible fallback for capture preset
+    if capture_preset is None:
+        log.warning("Fallback to backward compatible capture preset.")
+        raw_presets = plugin_settings.get("presets") or "{}"
+        try:
+            serialized_preset = json.loads(raw_presets)
+        except (TypeError, ValueError):
+            log.warning("Failed to parse deprecated capture presets JSON.")
+            serialized_preset = {}
+        if not isinstance(serialized_preset, dict):
+            serialized_preset = {}
+        if class_name == "ExtractPlayblast":
+            capture_preset = serialized_preset.get("default")
+        elif class_name == "ExtractThumbnail":
+            fallback_base_type = next(
+                iter(profile.get("product_base_types") or []),
+                product_base_type if product_base_type != "review" else "model",
+            )
+            capture_preset = serialized_preset.get(fallback_base_type)
+        else:
+            raise RuntimeError(f"Unsupported class_name: {class_name}")
+        if isinstance(capture_preset, dict):
+            capture_preset = copy.deepcopy(capture_preset)
+            if "image_settings" in capture_preset:
+                capture_preset["image_settings"] = _normalize_image_settings(
+                    capture_preset["image_settings"]
+                )
+
+    return capture_preset or {}
+
+
+def add_additional_presets(
+    capture_preset: dict,
+    log: Optional["logging.Logger"] = None,
+) -> dict:
+    """Update additional presets in playblast/thumbnail settings if present.
+
+    Args:
+        capture_preset (dict): Capture preset dictionary containing settings.
+        log (logging.Logger, optional): Logger for parse warnings.
+
+    Returns:
+        dict: Updated capture preset with additional presets applied.
+    """
+    additional_presets = capture_preset.pop("additional_presets", None)
+    if not additional_presets:
+        return capture_preset
+
+    if isinstance(additional_presets, str):
+        stripped = additional_presets.strip()
+        if not stripped:
+            return capture_preset
+        try:
+            presets = json.loads(stripped)
+        except (TypeError, ValueError):
+            if log is not None:
+                log.warning("Failed to parse additional_presets JSON.")
+            return capture_preset
+    elif isinstance(additional_presets, dict):
+        presets = additional_presets
+    else:
+        return capture_preset
+
+    if not isinstance(presets, dict) or not presets:
+        return capture_preset
+
+    def deep_update(original: dict, updates: dict) -> dict:
+        """Recursively merge updates into original dict."""
+        for key, value in updates.items():
+            if (
+                key in original
+                and isinstance(original[key], dict)
+                and isinstance(value, dict)
+            ):
+                deep_update(original[key], value)
+            else:
+                original[key] = value
+        return original
+
+    return deep_update(capture_preset, presets)
