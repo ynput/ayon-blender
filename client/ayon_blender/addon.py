@@ -1,14 +1,14 @@
 import os
 
 from ayon_core.lib.env_tools import env_value_to_bool
-from ayon_core.addon import AYONAddon, IHostAddon
+from ayon_core.addon import AYONAddon, IHostAddon, IPluginPaths
 
 from .version import __version__
 
 BLENDER_ADDON_ROOT = os.path.dirname(os.path.abspath(__file__))
 
 
-class BlenderAddon(AYONAddon, IHostAddon):
+class BlenderAddon(AYONAddon, IHostAddon, IPluginPaths):
     name = "blender"
     version = __version__
     host_name = "blender"
@@ -114,3 +114,10 @@ class BlenderAddon(AYONAddon, IHostAddon):
 
     def get_workfile_extensions(self):
         return [".blend"]
+
+    def get_loader_action_plugin_paths(self, host_name):
+        if host_name != self.host_name:
+            return []
+        return [
+            os.path.join(BLENDER_ADDON_ROOT, "plugins", "load_actions")
+        ]
