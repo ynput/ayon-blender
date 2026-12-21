@@ -90,6 +90,7 @@ class ExtractABC(plugin.BlenderExtractor, publish.OptionalPyblishPluginMixin):
     @classmethod
     def get_attribute_defs(cls):
         return [
+            *super().get_attribute_defs(),
             BoolDef(
                 "subdiv_schema",
                 label="Alembic Mesh Subdiv Schema",
