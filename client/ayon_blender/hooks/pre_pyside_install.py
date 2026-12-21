@@ -214,7 +214,7 @@ class InstallPySideToBlender(PreLaunchHook):
 
         short_hash = get_path_hash(python_executable)
         app_packages = get_launcher_local_dir(
-            "application_packages", f"blender-py{short_hash}"
+            "blender", f"python-{short_hash}"
         )
         # Place application packages right after Blender's own packages
         self.prepend_to_pythonpath(blender_python_paths + [app_packages])
