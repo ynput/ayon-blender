@@ -11,6 +11,7 @@ class ExtractUSD(plugin.BlenderExtractor,
     """Extract as USD."""
 
     label = "Extract USD"
+    section_label = "USD Options"
     hosts = ["blender"]
     families = ["usd"]
 
