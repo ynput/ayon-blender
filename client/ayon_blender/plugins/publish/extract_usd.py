@@ -140,7 +140,7 @@ class ExtractUSD(plugin.BlenderExtractor,
             cls, instance
         )
 
-        defs = []
+        defs = cls.get_attribute_defs()
 
         visible = publish_attributes.get("convert_orientation", cls.convert_orientation)
 
