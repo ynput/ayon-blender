@@ -792,9 +792,9 @@ def strip_container_data(containers):
     container_data = {}
     for container in containers:
         node = container["node"]
-        # Copy the data deeply, because the property is deleted below. A
-        # shallow copy keeps nested groups and arrays referencing the deleted
-        # property, and assigning those back reads freed memory.
+        # Deep copy: a shallow dict() keeps nested IDProperty groups that
+        # point into the property deleted below, and writing them back
+        # afterwards reads freed memory (crash in Blender 5.1 on Windows).
         container_data[node] = _remove_none_from_lists(
             node.get(AYON_PROPERTY).to_dict()
         )
@@ -819,7 +819,9 @@ def strip_container_data(containers):
 def strip_instance_data(node):
     """Remove instance data during context
     """
-    previous_data = dict(node.get(AYON_PROPERTY, {}))
+    # Deep copy, see `strip_container_data`
+    previous = node.get(AYON_PROPERTY)
+    previous_data = previous.to_dict() if previous is not None else {}
     try:
         node[AYON_PROPERTY]["active"] = False
         yield
