@@ -18,6 +18,7 @@ class ExtractAnimationABC(
     """
 
     label = "Extract Animation ABC"
+    section_label = "Alembic Options"
     hosts = ["blender"]
     families = ["animation"]
     optional = True
