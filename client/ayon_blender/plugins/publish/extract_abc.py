@@ -15,7 +15,7 @@ class ExtractABC(plugin.BlenderExtractor, publish.OptionalPyblishPluginMixin):
     """
 
     label = "Extract ABC"
-    section_label = "Alembic Options"
+    section_label = "Alembic"
     hosts = ["blender"]
     families = ["pointcache"]
 
