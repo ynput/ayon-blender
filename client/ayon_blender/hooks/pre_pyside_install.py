@@ -250,9 +250,11 @@ class InstallPySideToBlender(PreLaunchHook):
     def prepend_to_pythonpath(self, paths: list[str]):
         """Prepend given paths to PYTHONPATH, keeping first occurrence."""
         python_path = self.launch_context.env.get("PYTHONPATH") or ""
-        existing = [p for p in python_path.split(os.pathsep) if p]
-        combined = list(dict.fromkeys([*paths, *existing]))
-        self.launch_context.env["PYTHONPATH"] = os.pathsep.join(combined)
+        for path in python_path.split(os.pathsep):
+            if path:
+                paths.append(path)
+
+        self.launch_context.env["PYTHONPATH"] = os.pathsep.join(paths)
 
     def install_pyside(
         self,
