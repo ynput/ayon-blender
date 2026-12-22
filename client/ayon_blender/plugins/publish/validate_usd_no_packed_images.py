@@ -71,12 +71,9 @@ class ValidateUSDNoPackedImages(
             return True
 
         # Legacy Blender (<4.2) only exports textures when mode is NEW.
-        project_settings = instance.context.data.get("project_settings", {})
+        project_settings = instance.context.data["project_settings"]
         extract_settings = (
-            project_settings
-            .get("blender", {})
-            .get("publish", {})
-            .get("ExtractUSD", {})
+            project_settings["blender"]["publish"].get("ExtractUSD", {})
         )
         default_mode = extract_settings.get("export_textures_mode", "KEEP")
         publish_attributes = instance.data.get("publish_attributes", {})
