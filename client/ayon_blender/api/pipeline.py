@@ -72,6 +72,7 @@ from .constants import (
 from .lib import search_replace_render_paths
 
 from .workio import (
+    new_file,
     open_file,
     save_file,
     current_file,
@@ -108,6 +109,7 @@ class BlenderHost(
     HostBase, IWorkfileHost, IPublishHost, ILoadHost, ITaskInUseHost
 ):
     name = "blender"
+    supports_new_workfile = True
 
     def get_app_information(self):
         from ayon_core.host import ApplicationInformation
@@ -155,6 +157,19 @@ class BlenderHost(
             filepath (str): Path to workfile.
         """
         open_file(filepath)
+
+    def create_new_workfile(self, new_workfile_context):
+        """Override create_new_workfile method from IWorkfileHost.
+        Start a new workfile from the Blender startup file.
+
+        The 'load_post' handler applies the current context settings to the
+        new scene, so the context must be changed before this is called.
+
+        Args:
+            new_workfile_context (NewWorkfileContext): Context of the new
+                workfile.
+        """
+        new_file()
 
     def get_current_workfile(self) -> str:
         """Override get_current_workfile method from IWorkfileHost.
