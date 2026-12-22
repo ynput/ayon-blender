@@ -12,10 +12,6 @@ from .plugin import deselect_all, create_blender_context
 
 def capture(
     camera=None,
-    # deprecated legacy arguments
-    width=None,
-    # deprecated legacy arguments
-    height=None,
     filename=None,
     start_frame=None,
     end_frame=None,
@@ -26,8 +22,6 @@ def capture(
     overwrite=False,
     image_settings=None,
     display_options=None,
-    # deprecated legacy arguments
-    background_images=None,
     log=None,
     *,
     camera_options=None,
@@ -36,8 +30,6 @@ def capture(
     """Playblast in an independent windows
     Arguments:
         camera (str, optional): Name of camera, defaults to "Camera"
-        width (int, optional): Deprecated. Use `resolution` dictionary instead.
-        height (int, optional): Deprecated. Use `resolution` dictionary instead.
         filename (str, optional): Name of output file path. Defaults to current
             render output path.
         start_frame (int, optional): Defaults to current start frame.
@@ -57,7 +49,6 @@ def capture(
             using `DisplayOptions`
         camera_options (dict, optional): Supplied camera options for render
             using `CameraOptions`
-        background_images (list, optional): Deprecated. Use `camera_options` instead.
         log (logging.Logger, optional): Logger for capturing process.
         resolution (dict, optional): Supplied resolution settings for render,
             using `ResolutionSetting`
@@ -71,17 +62,6 @@ def capture(
         raise RuntimeError("Camera does not exist: {0}".format(camera))
 
     # Ensure resolution.
-    resolution = resolution or {}
-    # Translate legacy args into the new options if the caller passed them.
-    if background_images is not None:
-        camera_options = camera_options or {}
-        camera_options["background_images"] = background_images
-    legacy_dimensions_provided = bool(width and height)
-    if width is not None:
-        resolution["width"] = width
-    if height is not None:
-        resolution["height"] = height
-
     width = resolution.get("width", 0)
     if width == 0:
         width = scene.render.resolution_x
@@ -89,9 +69,7 @@ def capture(
     if height == 0:
         height = scene.render.resolution_y
     if maintain_aspect_ratio is None:
-        maintain_aspect_ratio = resolution.get(
-            "maintain_aspect_ratio", not legacy_dimensions_provided
-        )
+        maintain_aspect_ratio = resolution.get("maintain_aspect_ratio", True)
     if maintain_aspect_ratio:
         ratio = scene.render.resolution_x / scene.render.resolution_y
         height = round(width / ratio)
