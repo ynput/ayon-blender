@@ -3,6 +3,8 @@
 Playblasting with independent viewport, camera and display options
 """
 import contextlib
+import logging
+from typing import Optional
 import bpy
 
 from .constants import CAPTURE_OBJECT_TYPES
@@ -11,22 +13,22 @@ from .plugin import deselect_all, create_blender_context
 
 
 def capture(
-    camera=None,
-    filename=None,
-    start_frame=None,
-    end_frame=None,
-    step_frame=None,
-    sound=None,
-    isolate=None,
-    maintain_aspect_ratio=None,
-    overwrite=False,
-    image_settings=None,
-    display_options=None,
-    log=None,
+    camera: Optional[str] = None,
+    filename: Optional[str] = None,
+    start_frame: Optional[int] = None,
+    end_frame: Optional[int] = None,
+    step_frame: Optional[int] = None,
+    sound: Optional[str] = None,
+    isolate: Optional[list] = None,
+    maintain_aspect_ratio: Optional[bool] = None,
+    overwrite: bool = False,
+    image_settings: Optional[dict] = None,
+    display_options: Optional[dict] = None,
+    log: Optional[logging.Logger] = None,
     *,
-    camera_options=None,
-    resolution=None,
-)-> str:
+    camera_options: Optional[dict] = None,
+    resolution: Optional[tuple[int, int]] = None,
+) -> str:
     """Playblast in an independent windows
     Arguments:
         camera (str, optional): Name of camera, defaults to "Camera"
