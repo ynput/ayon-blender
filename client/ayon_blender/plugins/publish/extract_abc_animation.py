@@ -18,6 +18,7 @@ class ExtractAnimationABC(
     """
 
     label = "Extract Animation ABC"
+    section_label = "Alembic"
     hosts = ["blender"]
     families = ["animation"]
     optional = True
@@ -94,6 +95,7 @@ class ExtractAnimationABC(
     @classmethod
     def get_attribute_defs(cls):
         return [
+            *super().get_attribute_defs(),
             BoolDef(
                 "subdiv_schema",
                 label="Alembic Mesh Subdiv Schema",
