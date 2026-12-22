@@ -158,6 +158,7 @@ class MainThreadItem:
 class GlobalClass:
     app = None
     main_thread_callbacks = collections.deque()
+    active_dialogs = set()
     is_windows = platform.system().lower() == "windows"
 
 
@@ -180,10 +181,13 @@ def _process_app_events() -> Optional[float]:
             _clc, val, tb = main_thread_item.exception
             msg = str(val)
             detail = "\n".join(traceback.format_exception(_clc, val, tb))
+            parent = QtWidgets.QApplication.activeWindow()
             dialog = QtWidgets.QMessageBox(
                 QtWidgets.QMessageBox.Warning,
                 "Error",
-                msg)
+                msg,
+                parent=parent
+            )
             dialog.setMinimumWidth(500)
             dialog.setDetailedText(detail)
             dialog.setAttribute(QtCore.Qt.WA_DeleteOnClose)
@@ -194,6 +198,9 @@ def _process_app_events() -> Optional[float]:
                 QtCore.Qt.WindowStaysOnTopHint |
                 QtCore.Qt.Dialog
             )
+            GlobalClass.active_dialogs.add(dialog)
+            dialog.destroyed.connect(
+                lambda _: GlobalClass.active_dialogs.discard(dialog))
             dialog.raise_()
             dialog.activateWindow()
             dialog.open()
@@ -353,14 +360,6 @@ class LaunchManager(LaunchQtApp):
     bl_idname = "wm.ayon_manager"
     bl_label = "Manage..."
     _tool_name = "sceneinventory"
-
-
-class LaunchLibrary(LaunchQtApp):
-    """Launch Library Loader."""
-
-    bl_idname = "wm.library_loader"
-    bl_label = "Library..."
-    _tool_name = "libraryloader"
 
 
 class LaunchWorkFiles(LaunchQtApp):
@@ -585,7 +584,6 @@ class TOPBAR_MT_ayon(bpy.types.Menu):
             icon_value=pyblish_menu_icon_id,
         )
         layout.operator(LaunchManager.bl_idname, text="Manage...")
-        layout.operator(LaunchLibrary.bl_idname, text="Library...")
         layout.separator()
         layout.operator(SetFrameRange.bl_idname, text="Set Frame Range")
         layout.operator(SetResolution.bl_idname, text="Set Resolution")
@@ -610,7 +608,6 @@ classes = [
     LaunchLoader,
     LaunchPublisher,
     LaunchManager,
-    LaunchLibrary,
     LaunchWorkFiles,
     SetFrameRange,
     SetResolution,

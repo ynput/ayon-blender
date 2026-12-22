@@ -11,6 +11,7 @@ class ExtractUSD(plugin.BlenderExtractor,
     """Extract as USD."""
 
     label = "Extract USD"
+    section_label = "USD"
     hosts = ["blender"]
     families = ["usd"]
 
@@ -161,7 +162,7 @@ class ExtractUSD(plugin.BlenderExtractor,
             cls, instance
         )
 
-        defs = []
+        defs = cls.get_attribute_defs()
 
         visible = publish_attributes.get("convert_orientation", cls.convert_orientation)
 

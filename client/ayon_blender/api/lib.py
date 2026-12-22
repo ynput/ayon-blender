@@ -7,7 +7,7 @@ from typing import Dict, Iterable, List, Optional, Union
 
 import addon_utils
 import bpy
-from ayon_core.lib import Logger, NumberDef
+from ayon_core.lib import BoolDef, Logger, NumberDef, UILabelDef
 from ayon_core.pipeline import registered_host
 from ayon_core.pipeline.create import CreateContext
 
@@ -409,10 +409,16 @@ def iter_images_in_node_tree(tree: bpy.types.NodeTree):
     nodes = list(tree.nodes)
     processed = set(nodes)
     for node in nodes:
-        if hasattr(node, "image"):
+        if (
+            hasattr(node, "image") 
+            and getattr(node, "image", None)
+        ):
             yield node.image
         # Traverse down into node groups
-        if hasattr(node, "node_tree"):
+        if (
+            hasattr(node, "node_tree") 
+            and getattr(node, "node_tree", None)
+        ):
             children = node.node_tree.nodes
             nodes.extend(
                 node for node in children
@@ -767,9 +773,10 @@ def strip_container_data(containers):
     container_data = {}
     for container in containers:
         node = container["node"]
-        container_data[node] = dict(
-            node.get(AYON_PROPERTY)
-        )
+        # Deep copy: a shallow dict() keeps nested IDProperty groups that
+        # point into the property deleted below, and writing them back
+        # afterwards reads freed memory (crash in Blender 5.1 on Windows).
+        container_data[node] = node.get(AYON_PROPERTY).to_dict()
         del node[AYON_PROPERTY]
     try:
         yield
@@ -783,7 +790,9 @@ def strip_container_data(containers):
 def strip_instance_data(node):
     """Remove instance data during context
     """
-    previous_data = dict(node.get(AYON_PROPERTY, {}))
+    # Deep copy, see `strip_container_data`
+    previous = node.get(AYON_PROPERTY)
+    previous_data = previous.to_dict() if previous is not None else {}
     try:
         node[AYON_PROPERTY]["active"] = False
         yield
@@ -865,6 +874,12 @@ def packed_images(datablocks, logger=None):
                     continue
                 if node.image.packed_file is not None:
                     continue
+                if node.image.source in {"SEQUENCE", "MOVIE"}:
+                    logger.warning(
+                        f"Image '{node.image.name}' not packed, Blender does"
+                        " not support packing movies or image sequences."
+                    )
+                    continue
 
                 try:
                     node.image.pack()
@@ -907,24 +922,30 @@ def search_replace_render_paths(src: str, dest: str) -> bool:
         bpy.context.scene.render.filepath = new_path
         changes = True
 
-    # Base paths for Compositor File Output Nodes
+    # Compositor File Output Nodes
+    if get_blender_version() >= (5, 0, 0):
+        node_path_attrs = ("directory", "file_name")
+    else:
+        node_path_attrs = ("base_path",)
+
     node_tree = get_scene_node_tree()
     if node_tree:
         for node in node_tree.nodes:
             if node.bl_idname != "CompositorNodeOutputFile":
                 continue
 
-            path: str = node.base_path
-            new_path: str = path.replace(src, dest)
-            if new_path == path:
-                continue
+            for attr in node_path_attrs:
+                path: str = getattr(node, attr)
+                new_path: str = path.replace(src, dest)
+                if new_path == path:
+                    continue
 
-            log.info(
-                "Updating compositor output file node base render path from "
-                f"'{path}' to '{new_path}'"
-            )
-            node.base_path = new_path
-            changes = True
+                log.info(
+                    f"Updating compositor output file node {attr} render "
+                    f"path from '{path}' to '{new_path}'"
+                )
+                setattr(node, attr, new_path)
+                changes = True
 
     return changes
 
@@ -1041,6 +1062,76 @@ def update_content_on_context_change():
 
     if has_changes:
         create_context.save_changes()
+
+
+def prompt_reset_context():
+    """Prompt the user which scene settings to match to the new context.
+
+    Used when the workfile is saved into a different folder or task.
+    """
+    from qtpy import QtWidgets
+    from ayon_core.tools.attribute_defs.dialog import (
+        AttributeDefinitionsDialog
+    )
+
+    definitions = [
+        UILabelDef(
+            label=(
+                "You are saving your workfile into a different folder or "
+                "task.\n\n"
+                "Would you like to update some settings to the new context?\n"
+            )
+        ),
+        BoolDef(
+            "frame_range",
+            label="Frame Range",
+            tooltip="Reset the scene frame range and FPS",
+            default=True
+        ),
+        BoolDef(
+            "resolution",
+            label="Resolution",
+            tooltip="Reset the render resolution",
+            default=True
+        ),
+    ]
+    if pipeline.get_blender_settings()["imageio"]["workfile"]["enabled"]:
+        definitions.append(
+            BoolDef(
+                "colorspace",
+                label="Colorspace",
+                tooltip="Reset the scene color management",
+                default=True
+            )
+        )
+    definitions.append(
+        BoolDef(
+            "instances",
+            label="Publish instances",
+            tooltip="Update all publish instance's folder and task to match "
+                    "the new folder and task",
+            default=True
+        )
+    )
+
+    dialog = AttributeDefinitionsDialog(
+        definitions,
+        title="Saving to different context",
+        parent=QtWidgets.QApplication.activeWindow(),
+    )
+    accepted = dialog.exec_()
+    options = dialog.get_values()
+    dialog.deleteLater()
+    if not accepted:
+        return
+
+    pipeline.set_context_settings(
+        frame_range=options["frame_range"],
+        resolution=options["resolution"],
+        colorspace=options.get("colorspace", False),
+    )
+    if options["instances"]:
+        update_content_on_context_change()
 
 
 def iter_bpy_prop_collection_idprop():
