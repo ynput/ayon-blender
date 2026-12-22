@@ -1357,30 +1357,52 @@ def get_capture_preset(
                 capture_preset["image_settings"] = _normalize_image_settings(
                     capture_preset["image_settings"]
                 )
-            legacy_width = capture_preset.pop("width", None)
-            legacy_height = capture_preset.pop("height", None)
-            if legacy_width is not None or legacy_height is not None:
-                if "resolution" not in capture_preset:
-                    capture_preset["resolution"] = (
-                        legacy_width or 0,
-                        legacy_height or 0,
-                    )
-                if (
-                    legacy_width
-                    and legacy_height
-                    and "maintain_aspect_ratio" not in capture_preset
-                ):
-                    capture_preset["maintain_aspect_ratio"] = False
-            legacy_bg = capture_preset.pop("background_images", None)
-            if legacy_bg is not None:
-                camera_options = dict(
-                    capture_preset.get("camera_options") or {}
-                )
-                camera_options.setdefault("background_images", legacy_bg)
-                capture_preset["camera_options"] = camera_options
+            # Translate legacy width, height, and background_images keys.
+            capture_preset = _normalize_legacy_settings(capture_preset)
+
             capture_preset = _normalize_resolution_settings(capture_preset)
 
     return capture_preset or {}
+
+
+def _normalize_legacy_settings(capture_preset: dict) -> dict:
+    """
+    Normalize legacy width, height, and
+    background image settings in the capture preset.
+    This function is for maintaining backward compatibility with older
+    capture presets that used separate width, height,
+    and background image settings. Remove this function after users
+    have migrated to the new format.
+
+    Args:
+        capture_preset (dict): Capture preset dictionary containing settings.
+
+    Returns:
+        dict: Updated capture preset with normalized legacy settings.
+    """
+    legacy_width = capture_preset.pop("width", None)
+    legacy_height = capture_preset.pop("height", None)
+    if legacy_width is not None or legacy_height is not None:
+        if "resolution" not in capture_preset:
+            capture_preset["resolution"] = (
+                legacy_width or 0,
+                legacy_height or 0,
+            )
+        if (
+            legacy_width
+            and legacy_height
+            and "maintain_aspect_ratio" not in capture_preset
+        ):
+            capture_preset["maintain_aspect_ratio"] = False
+    legacy_bg = capture_preset.pop("background_images", None)
+    if legacy_bg is not None:
+        camera_options = dict(
+            capture_preset.get("camera_options") or {}
+        )
+        camera_options.setdefault("background_images", legacy_bg)
+        capture_preset["camera_options"] = camera_options
+
+    return capture_preset
 
 
 def add_additional_presets(
