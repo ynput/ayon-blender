@@ -1191,6 +1191,34 @@ def get_library_by_filepath(filepath: str) -> Optional[bpy.types.Library]:
     return None
 
 
+def _normalized_resolution_settings(preset: dict) -> dict:
+    """Normalize resolution settings to ensure consistent keys and values.
+
+    Args:
+        preset (dict): The resolution preset to normalize.
+
+    Returns:
+        dict: The normalized resolution settings.
+    """
+    resolution = preset.get("resolution")
+    if isinstance(resolution, dict):
+        width = resolution.get("width")
+        height = resolution.get("height")
+        maintain_aspect = resolution.get("maintain_aspect_ratio")
+        if (
+            maintain_aspect is not None
+            and "maintain_aspect_ratio" not in preset
+        ):
+            preset["maintain_aspect_ratio"] = maintain_aspect
+        if width is not None or height is not None:
+            preset["resolution"] = (width, height)
+        else:
+            preset.pop("resolution", None)
+    elif isinstance(resolution, (list, tuple)) and len(resolution) == 2:
+        preset["resolution"] = (int(resolution[0]), int(resolution[1]))
+    return preset
+
+
 def _normalize_image_settings(image_settings: dict) -> dict:
     """Flatten conditional image settings and drop incompatible keys."""
     if not isinstance(image_settings, dict):
@@ -1328,6 +1356,7 @@ def get_capture_preset(
                 capture_preset["image_settings"] = _normalize_image_settings(
                     capture_preset["image_settings"]
                 )
+            capture_preset = _normalized_resolution_settings(capture_preset)
 
     return capture_preset or {}
 

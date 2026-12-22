@@ -50,7 +50,7 @@ def capture(
         camera_options (dict, optional): Supplied camera options for render
             using `CameraOptions`
         log (logging.Logger, optional): Logger for capturing process.
-        resolution (dict, optional): Supplied resolution settings for render,
+        resolution (tuple[int, int], optional): Supplied resolution settings for render,
             using `ResolutionSetting`
     """
 
@@ -62,14 +62,14 @@ def capture(
         raise RuntimeError("Camera does not exist: {0}".format(camera))
 
     # Ensure resolution.
-    width = resolution.get("width", 0)
-    if width == 0:
-        width = scene.render.resolution_x
-    height = resolution.get("height", 0)
-    if height == 0:
-        height = scene.render.resolution_y
-    if maintain_aspect_ratio is None:
-        maintain_aspect_ratio = resolution.get("maintain_aspect_ratio", True)
+    if resolution is not None:
+        width, height = resolution
+    else:
+        width = height = 0
+
+    width = width or scene.render.resolution_x
+    height = height or scene.render.resolution_y
+
     if maintain_aspect_ratio:
         ratio = scene.render.resolution_x / scene.render.resolution_y
         height = round(width / ratio)
