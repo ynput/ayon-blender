@@ -100,6 +100,29 @@ def _convert_legacy_preset(
                     "studio_light"
                 ] = studio_light
 
+    resolution = converted.get("resolution")
+    if isinstance(resolution, dict):
+        width = resolution.get("width")
+        height = resolution.get("height")
+        maintain_aspect = resolution.get("maintain_aspect_ratio", True)
+    elif isinstance(resolution, (list, tuple)) and len(resolution) == 2:
+        width, height = resolution
+        maintain_aspect = True
+    else:
+        width = None
+        height = None
+        maintain_aspect = True
+
+    if not isinstance(width, int) or width < 4:
+        width = 1920
+    if not isinstance(height, int) or height < 4:
+        height = 1080
+    converted["resolution"] = {
+        "width": width,
+        "height": height,
+        "maintain_aspect_ratio": maintain_aspect,
+    }
+
     camera_options = dict(converted.get("camera_options") or {})
     camera_options.setdefault("background_images", background_images)
     converted["camera_options"] = camera_options

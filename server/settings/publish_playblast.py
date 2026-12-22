@@ -321,8 +321,8 @@ class DisplayOptionsSetting(BaseSettingsModel):
 
 class ResolutionSetting(BaseSettingsModel):
     _layout = "expanded"
-    width: int = SettingsField(1920, title="Width")
-    height: int = SettingsField(1080, title="Height")
+    width: int = SettingsField(1920, title="Width", ge=4)
+    height: int = SettingsField(1080, title="Height", ge=4)
     maintain_aspect_ratio: bool = SettingsField(True, title="Maintain Aspect Ratio")
 
 

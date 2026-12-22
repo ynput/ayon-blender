@@ -53,7 +53,8 @@ def capture(
             using `CameraOptions`
         log (logging.Logger, optional): Logger for capturing process.
         resolution (tuple[int, int], optional): Width and height of output in
-            pixels. Values of 0 fall back to the scene render resolution.
+            pixels (minimum 4px per dimension). When None, falls back to the
+            scene render resolution.
     """
 
     scene = bpy.context.scene
