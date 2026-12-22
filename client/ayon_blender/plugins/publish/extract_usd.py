@@ -260,7 +260,12 @@ class ExtractUSD(plugin.BlenderExtractor,
                     "KEEP": "Keep",
                     "NEW": "New",
                 },
-                tooltip="Mode for exporting textures in USD export.",
+                tooltip=(
+                    "Mode for exporting textures in USD export.\n"
+                    "Keep: reference existing texture paths; export only generated/packed textures.\n"
+                    "Preserve: reference existing texture paths without overwriting existing files.\n"
+                    "New: copy all textures next to the exported USD."
+                ),
                 default=cls.export_textures_mode,
             ),
             "use_instancing": BoolDef(

@@ -111,7 +111,12 @@ class ExtractUSDModel(BaseSettingsModel):
         "KEEP",
         enum_resolver=export_textures_mode_enum,
         title="Export Textures Mode",
-        description="Mode for exporting textures in USD export."
+        description=(
+            "Mode for exporting textures in USD export. "
+            "Keep: reference existing texture paths (exports only generated/packed textures). "
+            "Preserve: reference existing texture paths without overwriting existing files. "
+            "New: copy all textures next to the exported USD."
+        ),
     )
     use_instancing: bool = SettingsField(
         True,
