@@ -1191,7 +1191,7 @@ def get_library_by_filepath(filepath: str) -> Optional[bpy.types.Library]:
     return None
 
 
-def _normalized_resolution_settings(preset: dict) -> dict:
+def _normalize_resolution_settings(preset: dict) -> dict:
     """Normalize resolution settings to ensure consistent keys and values.
 
     Args:
@@ -1211,7 +1211,7 @@ def _normalized_resolution_settings(preset: dict) -> dict:
         ):
             preset["maintain_aspect_ratio"] = maintain_aspect
         if width is not None or height is not None:
-            preset["resolution"] = (width, height)
+            preset["resolution"] = (width or 0, height or 0)
         else:
             preset.pop("resolution", None)
     elif isinstance(resolution, (list, tuple)) and len(resolution) == 2:
@@ -1318,6 +1318,7 @@ def get_capture_preset(
             capture_preset["image_settings"] = _normalize_image_settings(
                 capture_preset.get("image_settings") or {}
             )
+            capture_preset = _normalize_resolution_settings(capture_preset)
         else:
             log.warning(
                 f"No matching profile found for {class_name}; "
@@ -1356,7 +1357,28 @@ def get_capture_preset(
                 capture_preset["image_settings"] = _normalize_image_settings(
                     capture_preset["image_settings"]
                 )
-            capture_preset = _normalized_resolution_settings(capture_preset)
+            legacy_width = capture_preset.pop("width", None)
+            legacy_height = capture_preset.pop("height", None)
+            if legacy_width is not None or legacy_height is not None:
+                if "resolution" not in capture_preset:
+                    capture_preset["resolution"] = (
+                        legacy_width or 0,
+                        legacy_height or 0,
+                    )
+                if (
+                    legacy_width
+                    and legacy_height
+                    and "maintain_aspect_ratio" not in capture_preset
+                ):
+                    capture_preset["maintain_aspect_ratio"] = False
+            legacy_bg = capture_preset.pop("background_images", None)
+            if legacy_bg is not None:
+                camera_options = dict(
+                    capture_preset.get("camera_options") or {}
+                )
+                camera_options.setdefault("background_images", legacy_bg)
+                capture_preset["camera_options"] = camera_options
+            capture_preset = _normalize_resolution_settings(capture_preset)
 
     return capture_preset or {}
 

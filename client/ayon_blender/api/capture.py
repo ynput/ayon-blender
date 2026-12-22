@@ -20,7 +20,7 @@ def capture(
     step_frame: Optional[int] = None,
     sound: Optional[str] = None,
     isolate: Optional[list] = None,
-    maintain_aspect_ratio: Optional[bool] = None,
+    maintain_aspect_ratio: bool = True,
     overwrite: bool = False,
     image_settings: Optional[dict] = None,
     display_options: Optional[dict] = None,
@@ -40,8 +40,8 @@ def capture(
         sound (str, optional):  Specify the sound node to be used during
             playblast. When None (default) no sound will be used.
         isolate (list): List of nodes to isolate upon capturing
-        maintain_aspect_ratio (bool, optional): Override whether to modify
-            height to maintain aspect ratio.
+        maintain_aspect_ratio (bool, optional): Modify height in order to
+            maintain aspect ratio. Defaults to True.
         overwrite (bool, optional): Whether or not to overwrite if file
             already exists. If disabled and file exists and error will be
             raised.
@@ -52,8 +52,8 @@ def capture(
         camera_options (dict, optional): Supplied camera options for render
             using `CameraOptions`
         log (logging.Logger, optional): Logger for capturing process.
-        resolution (tuple[int, int], optional): Supplied resolution settings for render,
-            using `ResolutionSetting`
+        resolution (tuple[int, int], optional): Width and height of output in
+            pixels. Values of 0 fall back to the scene render resolution.
     """
 
     scene = bpy.context.scene
