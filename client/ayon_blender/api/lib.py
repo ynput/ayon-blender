@@ -1213,12 +1213,6 @@ def _normalize_resolution_settings(preset: dict) -> dict:
     ):
         preset["maintain_aspect_ratio"] = maintain_aspect
     if width is not None or height is not None:
-        # blender requires minimum resolution of 4x4
-        # it does not make sense to have a resolution smaller than 4x4
-        if width < 4:
-            width = 4
-        if height < 4:
-            height = 4
         preset["resolution"] = (width, height)
     else:
         preset.pop("resolution", None)
