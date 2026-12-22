@@ -67,10 +67,8 @@ def capture(
     if resolution is not None:
         width, height = resolution
     else:
-        width = height = 0
-
-    width = width or scene.render.resolution_x
-    height = height or scene.render.resolution_y
+        width = scene.render.resolution_x
+        height = scene.render.resolution_y
 
     if maintain_aspect_ratio:
         ratio = scene.render.resolution_x / scene.render.resolution_y
