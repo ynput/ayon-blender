@@ -78,6 +78,7 @@ def _convert_legacy_preset(
 
     shading = converted.get("display_options", {}).get("shading")
     if isinstance(shading, dict):
+        shading.pop("render_pass", None)
         shading_type = str(shading.get("type") or "").lower()
         if shading_type:
             shading["type"] = shading_type
@@ -175,7 +176,7 @@ def _convert_playblast_settings_model_1_1_15(
     overrides: dict[str, Any], version: VersionInfo
 ) -> None:
     """Migrate legacy ExtractPlayblast presets to profile overrides."""
-    if version >= VersionInfo(1, 1, 15):
+    if (version.major, version.minor, version.patch) > (1, 1, 15):
         return
 
     publish_settings = overrides.get("publish")
