@@ -87,7 +87,7 @@ def capture(
         filename = scene.render.filepath
 
     render_options = {
-        "filepath": "{}.".format(filename.rstrip(".")),
+        "filepath": f"{filename.rstrip('.')}.",
         "resolution_x": width,
         "resolution_y": height,
         "use_overwrite": overwrite,
