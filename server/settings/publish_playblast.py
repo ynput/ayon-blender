@@ -435,7 +435,59 @@ DEFAULT_PLAYBLAST_SETTING = {
         },
         indent=4
         ),
-    "profiles": []
+    "profiles": [
+        {
+            "task_types": [],
+            "task_names": [],
+            "product_names": [],
+            "product_base_types": [],
+            "presets": {
+                "image_settings": {
+                    "file_format": "png",
+                    "png": {
+                        "color_mode": "RGB",
+                        "color_depth": "8",
+                        "compression": 15,
+                    },
+                },
+                "resolution": {
+                    "width": 1920,
+                    "height": 1080,
+                    "maintain_aspect_ratio": True,
+                },
+                "display_options": {
+                    "shading": {
+                        "type": "material",
+                    },
+                    "overlay": {
+                        "show_overlays": False,
+                        "show_ortho_grid": False,
+                        "show_floor": False,
+                        "show_axis_x": False,
+                        "show_axis_y": False,
+                        "show_axis_z": False,
+                        "show_wireframes": False,
+                        "wireframe_opacity": 1.0,
+                        "show_text": False,
+                        "show_stats": False,
+                        "show_cursor": False,
+                        "show_annotation": False,
+                        "show_extras": False,
+                        "show_relationship_lines": False,
+                        "show_outline_selected": False,
+                        "show_motion_paths": False,
+                        "show_object_origins": False,
+                        "show_bones": False,
+                    },
+                    "show_gizmo": False,
+                },
+                "camera_options": {
+                    "background_images": False,
+                },
+                "additional_presets": "{}",
+            },
+        }
+    ]
 }
 
 
