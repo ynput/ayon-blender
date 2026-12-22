@@ -250,11 +250,9 @@ class InstallPySideToBlender(PreLaunchHook):
     def prepend_to_pythonpath(self, paths: list[str]):
         """Prepend given paths to PYTHONPATH, keeping first occurrence."""
         python_path = self.launch_context.env.get("PYTHONPATH") or ""
-        for path in python_path.split(os.pathsep):
-            if path:
-                paths.append(path)
-
-        self.launch_context.env["PYTHONPATH"] = os.pathsep.join(paths)
+        existing = [p for p in python_path.split(os.pathsep) if p]
+        combined = list(dict.fromkeys([*paths, *existing]))
+        self.launch_context.env["PYTHONPATH"] = os.pathsep.join(combined)
 
     def install_pyside(
         self,
@@ -299,8 +297,10 @@ class InstallPySideToBlender(PreLaunchHook):
 
     def is_pyside_installed(self, python_executable, qt_binding):
         """Check if there is a Qt Binding that is importable with blender python."""
+        # Pass `-s` so user site-packages are excluded, matching blender.exe.
         args = [
             python_executable,
+            "-s",
             "-c",
             f"import {qt_binding}",
         ]
