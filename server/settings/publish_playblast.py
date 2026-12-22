@@ -399,10 +399,6 @@ class ExtractPlayblastModel(BaseSettingsModel):
     enabled: bool = SettingsField(True, title="Enabled")
     optional: bool = SettingsField(True, title="Optional")
     active: bool = SettingsField(True, title="Active")
-    presets: str = SettingsField(
-        "", title="DEPRECATED! Please use \"Profiles\" below. Presets",
-        widget="textarea"
-    )
     profiles: list[PlayblastProfilesModel] = SettingsField(
         default_factory=list,
         title="Profiles"
@@ -414,27 +410,6 @@ DEFAULT_PLAYBLAST_SETTING = {
     "enabled": True,
     "optional": True,
     "active": True,
-    "presets": json.dumps(
-        {
-            "default": {
-                "image_settings": {
-                    "file_format": "PNG",
-                    "color_mode": "RGB",
-
-                },
-                "display_options": {
-                    "shading": {
-                        "type": "MATERIAL",
-                        "render_pass": "COMBINED"
-                    },
-                    "overlay": {
-                        "show_overlays": False
-                    }
-                }
-            }
-        },
-        indent=4
-        ),
     "profiles": [
         {
             "task_types": [],
@@ -495,66 +470,6 @@ DEFAULT_THUMBNAIL_SETTING = {
     "enabled": True,
     "optional": True,
     "active": True,
-    "presets": json.dumps(
-        {
-            "model": {
-                "image_settings": {
-                    "file_format": "PNG",
-                    "color_mode": "RGB"
-                },
-                "display_options": {
-                    "shading": {
-                        "light": "STUDIO",
-                        "studio_light": "Default",
-                        "type": "SOLID",
-                        "color_type": "OBJECT",
-                        "show_xray": False,
-                        "show_shadows": False,
-                        "show_cavity": True
-                    },
-                    "overlay": {
-                        "show_overlays": False
-                    }
-                }
-            },
-            "rig": {
-                "image_settings": {
-                    "file_format": "PNG",
-                    "color_mode": "RGB"
-                },
-                "display_options": {
-                    "shading": {
-                        "light": "STUDIO",
-                        "studio_light": "Default",
-                        "type": "SOLID",
-                        "color_type": "OBJECT",
-                        "show_xray": True,
-                        "show_shadows": False,
-                        "show_cavity": False
-                    },
-                    "overlay": {
-                        "show_overlays": True,
-                        "show_ortho_grid": False,
-                        "show_floor": False,
-                        "show_axis_x": False,
-                        "show_axis_y": False,
-                        "show_axis_z": False,
-                        "show_text": False,
-                        "show_stats": False,
-                        "show_cursor": False,
-                        "show_annotation": False,
-                        "show_extras": False,
-                        "show_relationship_lines": False,
-                        "show_outline_selected": False,
-                        "show_motion_paths": False,
-                        "show_object_origins": False,
-                        "show_bones": True
-                    }
-                }
-            }
-        },
-        indent=4,
-    ),
     "profiles": [
         {
             "task_types": [],

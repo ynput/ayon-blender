@@ -149,12 +149,12 @@ def _convert_thumbnail_settings_model_1_1_15(
     if extract_thumbnail_settings.get("profiles"):
         return
 
-    capture_presets = extract_thumbnail_settings.get("presets")
+    capture_presets = extract_thumbnail_settings.pop("presets", None)
     parsed_presets = _parse_legacy_preset(capture_presets)
     if not parsed_presets:
         return
 
-    background_images = extract_thumbnail_settings.get(
+    background_images = extract_thumbnail_settings.pop(
         "background_images", False
     )
     extract_thumbnail_settings["profiles"] = [
@@ -188,7 +188,7 @@ def _convert_playblast_settings_model_1_1_15(
     if extract_playblast_settings.get("profiles"):
         return
 
-    capture_presets = extract_playblast_settings.get("presets")
+    capture_presets = extract_playblast_settings.pop("presets", None)
     parsed_presets = _parse_legacy_preset(capture_presets)
     if not parsed_presets:
         return
@@ -197,7 +197,7 @@ def _convert_playblast_settings_model_1_1_15(
     if not isinstance(default_presets, dict):
         return
 
-    background_images = extract_playblast_settings.get(
+    background_images = extract_playblast_settings.pop(
         "background_images", False
     )
     extract_playblast_settings["profiles"] = [
