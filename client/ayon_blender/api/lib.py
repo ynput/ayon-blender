@@ -1204,21 +1204,26 @@ def _normalize_resolution_settings(preset: dict) -> dict:
         dict: The normalized resolution settings.
     """
     resolution = preset.get("resolution")
-    if isinstance(resolution, dict):
-        width = resolution.get("width")
-        height = resolution.get("height")
-        maintain_aspect = resolution.get("maintain_aspect_ratio")
-        if (
-            maintain_aspect is not None
-            and "maintain_aspect_ratio" not in preset
-        ):
-            preset["maintain_aspect_ratio"] = maintain_aspect
-        if width is not None or height is not None:
-            preset["resolution"] = (width or 0, height or 0)
-        else:
-            preset.pop("resolution", None)
-    elif isinstance(resolution, (list, tuple)) and len(resolution) == 2:
-        preset["resolution"] = (int(resolution[0]), int(resolution[1]))
+    width = resolution.get("width")
+    height = resolution.get("height")
+    maintain_aspect = resolution.get("maintain_aspect_ratio")
+    if (
+        maintain_aspect is not None
+        and "maintain_aspect_ratio" not in preset
+    ):
+        preset["maintain_aspect_ratio"] = maintain_aspect
+    if width is not None or height is not None:
+        # blender requires minimum resolution of 4x4
+        # it does not make sense to have a resolution smaller than 4x4
+        if width < 4:
+            width = 4
+        if height < 4:
+            height = 4
+        preset["resolution"] = (width, height)
+    else:
+        preset.pop("resolution", None)
+
+    preset["resolution"] = (int(resolution[0]), int(resolution[1]))
     return preset
 
 
