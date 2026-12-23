@@ -1215,11 +1215,10 @@ def _normalize_resolution_settings(preset: dict) -> dict:
     if width is not None or height is not None:
         # Ensure minimum resolution values to avoid zero or None.
         # Blender allows minimum resolution values of 4x4 pixels.
-        preset["resolution"] = (width or 4, height or 4)
+        preset["resolution"] = (int(width or 4), int(height or 4))
     else:
         preset.pop("resolution", None)
 
-    preset["resolution"] = (int(resolution[0]), int(resolution[1]))
     return preset
 
 
