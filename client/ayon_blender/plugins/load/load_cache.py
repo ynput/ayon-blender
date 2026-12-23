@@ -286,13 +286,18 @@ class CacheModelLoader(plugin.BlenderLoader):
             ayon_info = obj[AYON_PROPERTY]
             ayon_info.update({"container_name": group_name})
 
+        plugin.deselect_all()
+
+        return objects
+
     def _set_usd_image_colorspaces(
         self, objects: List[bpy.types.Object], context: Dict
     ):
         """Apply ImageIO colorspaces to textures imported from a USD file."""
         project_name = context["project"]["name"]
         folder_path = context["folder"]["path"]
-        task_name = context.get("task", {}).get("name")
+        task_entity = context.get("task")
+        task_name = task_entity["name"] if task_entity else None
         host_name = get_current_host_name()
         project_settings = get_project_settings(project_name)
         config_data = get_imageio_config_preset(
@@ -342,10 +347,6 @@ class CacheModelLoader(plugin.BlenderLoader):
                     image.name,
                     exc,
                 )
-
-        plugin.deselect_all()
-
-        return objects
 
     def _link_objects(self, objects, collection, container):
         # Link the imported objects to any collection where the asset group is
