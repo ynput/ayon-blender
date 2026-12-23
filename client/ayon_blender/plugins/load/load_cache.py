@@ -1,5 +1,6 @@
 """Load an asset in Blender from an Alembic file."""
 
+import os
 from pathlib import Path
 from typing import Dict, List, Optional, Union
 
@@ -9,11 +10,10 @@ from ayon_core.lib import BoolDef
 from ayon_core.pipeline import (
     AYON_CONTAINER_ID,
     get_current_host_name,
-    get_current_project_name,
 )
 from ayon_core.pipeline.colorspace import (
     get_colorspace_name_from_filepath,
-    get_current_context_imageio_config_preset,
+    get_imageio_config_preset,
     get_imageio_file_rules,
 )
 from ayon_core.settings import get_project_settings
@@ -216,7 +216,14 @@ class CacheModelLoader(plugin.BlenderLoader):
             datablocks.add(asset_group)
         bpy.data.batch_remove(datablocks)
 
-    def _process(self, libpath, asset_group, group_name, options: Dict):
+    def _process(
+        self,
+        libpath,
+        asset_group,
+        group_name,
+        options: Dict,
+        context: Dict,
+    ):
         if options is None:
             options = {}
 
@@ -251,7 +258,7 @@ class CacheModelLoader(plugin.BlenderLoader):
 
         objects = lib.get_selection()
         if is_usd:
-            self._set_usd_image_colorspaces(objects)
+            self._set_usd_image_colorspaces(objects, context)
 
         for obj in objects:
             # reparent top object to asset_group
@@ -279,13 +286,22 @@ class CacheModelLoader(plugin.BlenderLoader):
             ayon_info = obj[AYON_PROPERTY]
             ayon_info.update({"container_name": group_name})
 
-    def _set_usd_image_colorspaces(self, objects: List[bpy.types.Object]):
+    def _set_usd_image_colorspaces(
+        self, objects: List[bpy.types.Object], context: Dict
+    ):
         """Apply ImageIO colorspaces to textures imported from a USD file."""
-        project_name = get_current_project_name()
+        project_name = context["project"]["name"]
+        folder_path = context["folder"]["path"]
+        task_name = context["task"]["name"]
         host_name = get_current_host_name()
         project_settings = get_project_settings(project_name)
-        config_data = get_current_context_imageio_config_preset(
-            project_settings=project_settings
+        config_data = get_imageio_config_preset(
+            project_name,
+            folder_path,
+            task_name,
+            host_name,
+            os.getenv("AYON_APP_NAME"),
+            project_settings=project_settings,
         )
         if not config_data:
             return
@@ -369,7 +385,9 @@ class CacheModelLoader(plugin.BlenderLoader):
         asset_group = bpy.data.objects.new(group_name, object_data=None)
         asset_group.empty_display_type = 'SINGLE_ARROW'
         add_to_ayon_container(asset_group)
-        objects = self._process(libpath, asset_group, group_name, options)
+        objects = self._process(
+            libpath, asset_group, group_name, options, context=context
+        )
 
         # Link the asset group to the active collection
         collection = bpy.context.view_layer.active_layer_collection.collection
@@ -444,7 +462,13 @@ class CacheModelLoader(plugin.BlenderLoader):
             mat = asset_group.matrix_basis.copy()
             self._remove(asset_group)
 
-            objects = self._process(str(libpath), asset_group, object_name, options)
+            objects = self._process(
+                str(libpath),
+                asset_group,
+                object_name,
+                options,
+                context=context,
+            )
 
             container = get_ayon_container()
             self._link_objects(objects, asset_group, container)
