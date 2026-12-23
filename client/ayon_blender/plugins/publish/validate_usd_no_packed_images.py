@@ -61,15 +61,6 @@ class ValidateUSDNoPackedImages(
 
     def _exports_packed_textures(self, instance) -> bool:
         """Return whether ExtractUSD will export and publish packed images."""
-        usd_export_properties = (
-            bpy.ops.wm.usd_export.get_rna_type().properties
-        )
-        if "export_textures_mode" in usd_export_properties:
-            # Blender 4.2+ writes packed/generated textures next to the USD
-            # in every mode (KEEP, PRESERVE, NEW), and ExtractUSD transfers
-            # them to the publish directory.
-            return True
-
         # Legacy Blender (<4.2) only exports textures when mode is NEW.
         project_settings = instance.context.data["project_settings"]
         extract_settings = (
