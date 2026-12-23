@@ -293,7 +293,18 @@ class CacheModelLoader(plugin.BlenderLoader):
     def _set_usd_image_colorspaces(
         self, objects: List[bpy.types.Object], context: Dict
     ):
-        """Apply ImageIO colorspaces to textures imported from a USD file."""
+        """Apply texture colorspaces to images imported from a USD file.
+
+        Prefers per-texture colorspaces stored in
+        `representation["data"]["textureColorspaces"]` and falls back to
+        AYON ImageIO file rules.
+        """
+        texture_colorspaces = (
+            context["representation"]
+            .get("data", {})
+            .get("textureColorspaces")
+            or {}
+        )
         project_name = context["project"]["name"]
         folder_path = context["folder"]["path"]
         task_entity = context.get("task")
@@ -308,12 +319,13 @@ class CacheModelLoader(plugin.BlenderLoader):
             os.getenv("AYON_APP_NAME"),
             project_settings=project_settings,
         )
-        if not config_data:
-            return
-
-        file_rules = get_imageio_file_rules(
-            project_name, host_name, project_settings
+        file_rules = (
+            get_imageio_file_rules(project_name, host_name, project_settings)
+            if config_data
+            else None
         )
+        if not texture_colorspaces and not config_data:
+            return
 
         images = set()
         for obj in objects:
@@ -327,15 +339,19 @@ class CacheModelLoader(plugin.BlenderLoader):
             if not image.filepath or not hasattr(image, "colorspace_settings"):
                 continue
             resolved_path = bpy.path.abspath(image.filepath)
-            colorspace = get_colorspace_name_from_filepath(
-                resolved_path,
-                host_name,
-                project_name,
-                config_data=config_data,
-                file_rules=file_rules,
-                project_settings=project_settings,
-                validate=False,
+            colorspace = texture_colorspaces.get(
+                os.path.basename(resolved_path)
             )
+            if not colorspace and config_data:
+                colorspace = get_colorspace_name_from_filepath(
+                    resolved_path,
+                    host_name,
+                    project_name,
+                    config_data=config_data,
+                    file_rules=file_rules,
+                    project_settings=project_settings,
+                    validate=False,
+                )
             if not colorspace:
                 continue
             try:
