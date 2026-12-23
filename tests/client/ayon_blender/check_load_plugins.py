@@ -27,6 +27,7 @@ import sys
 import tempfile
 import traceback
 import json
+import wave
 
 import bpy
 
@@ -446,11 +447,58 @@ class Checker:
         expect(not scene_records(), "Containers left after remove")
 
     def check_audio(self):
+        """Load, update and remove audio of generated wav files.
+
+        The published wav files are not on disk. 'update_containers' needs
+            the published file, so the update goes through
+            'change_representations'.
+        """
+        from ayon_core.pipeline.load import LoadItem
+
         if bpy.app.background:
             raise Skipped("needs a window, run Blender without --background")
-        return self.check_cycle("AudioLoader", self.contexts(
-            "audioMain", "wav", "/prtest/sq01/Video_1sq01sh010"
-        ))
+        contexts = session.find_contexts(
+            self.project, "/prtest/sq01/Video_1sq01sh010", "audioMain", "wav",
+            with_files=False,
+        )[:2]
+        paths = {
+            context.representation_id: self.make_wav_file(
+                f"audio_v{index + 1}.wav"
+            )
+            for index, context in enumerate(contexts)
+        }
+        baseline = snapshot()
+        load_context = self.load_context()
+        self.override_filepaths(load_context, "AudioLoader", paths)
+        result = load_context.load_representations(
+            "AudioLoader", [LoadItem(contexts[0])]
+        )
+        expect_success(result, "Load")
+        result = load_context.change_representations(
+            [(result.containers[0], contexts[1])]
+        )
+        expect_success(result, "Update")
+        records = scene_records()
+        expect(
+            [(r["representation"], r["libpath"]) for r in records]
+            == [(contexts[1].representation_id,
+                 paths[contexts[1].representation_id])],
+            "Updated container doesn't load the new file",
+        )
+        expect_success(
+            load_context.remove_containers(result.containers), "Remove"
+        )
+        expect(not scene_records(), "Containers left after remove")
+        return self.compare_clean(baseline)
+
+    def make_wav_file(self, filename):
+        path = os.path.join(self.temp_dir, filename)
+        with wave.open(path, "wb") as stream:
+            stream.setnchannels(1)
+            stream.setsampwidth(2)
+            stream.setframerate(48000)
+            stream.writeframes(bytes(2 * 48000))
+        return path
 
     def check_workfile(self):
         from ayon_core.pipeline.load import LoadItem

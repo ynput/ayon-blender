@@ -84,10 +84,11 @@ def reset_scene():
 
 
 def find_contexts(project_name: str, folder_path: str, product_name: str,
-                  representation_name: str) -> list:
+                  representation_name: str, with_files: bool = True) -> list:
     """Contexts of a representation of all versions, oldest first.
 
-    Hero versions and representations without file are skipped.
+    Hero versions are skipped, so are representations without file unless
+        'with_files' is False.
 
     Returns:
         list[RepresentationContext]: Contexts by version.
@@ -120,7 +121,9 @@ def find_contexts(project_name: str, folder_path: str, product_name: str,
     for context in get_representation_contexts(
         project_name, repres
     ).values():
-        if os.path.exists(get_representation_path_from_context(context)):
+        if not with_files or os.path.exists(
+            get_representation_path_from_context(context)
+        ):
             contexts.append(RepresentationContext.from_legacy_dict(context))
     contexts.sort(key=lambda context: context.version_entity["version"])
     return contexts
