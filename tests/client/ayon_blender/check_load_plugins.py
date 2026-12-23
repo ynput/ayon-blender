@@ -279,9 +279,7 @@ class Checker:
     def check_fbx_model(self):
         return self.check_cycle(
             "FbxModelLoader",
-            self.contexts(
-                "modelMayaFbx", "fbx", "/sweep/ayon-blender/fbx_maya_179"
-            ),
+            self.contexts("modelInnodeQA", "fbx", "/film/sh020"),
         )
 
     def check_blend(self):
