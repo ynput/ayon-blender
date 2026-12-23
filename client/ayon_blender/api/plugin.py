@@ -34,7 +34,6 @@ from .pipeline import (
     get_ayon_property,
     convert_avalon_instances,
     get_ayon_container,
-    containerise,
     ls,
     parse_container,
 )
@@ -928,25 +927,6 @@ class BlenderLoadPlugin(LoadPlugin):
     def container_from_node(self, node) -> ContainerItem:
         """Container of a node with container metadata."""
         return self.container_from_record(parse_container(node))
-
-    def containerise(
-        self,
-        context: RepresentationContext,
-        name: str,
-        namespace: str,
-        nodes: List,
-        suffix: str = "CON",
-    ) -> ContainerItem:
-        """Bundle nodes into a container collection of this plugin."""
-        node = containerise(
-            name=name,
-            namespace=namespace,
-            nodes=nodes,
-            context=context.to_legacy_dict(),
-            loader=self.identifier,
-            suffix=suffix,
-        )
-        return self.container_from_node(node)
 
     def remove_datablocks_batch(
         self,

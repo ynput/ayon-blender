@@ -67,11 +67,11 @@ class LoadImageShaderEditor(plugin.BlenderLoadPlugin):
 
         Images loaded together into a new material share one new material.
         """
-        new_materials: dict[str, bpy.types.Material] = {}
+        new_material_slots: dict[str, int] = {}
         results = []
         for item in items:
             try:
-                containers = self._load(item, new_materials)
+                containers = self._load(item, new_material_slots)
             except Exception as exc:
                 self.log.warning("Load failed", exc_info=True)
                 results.append(LoadItemResult.from_exception(item, exc))
@@ -82,7 +82,7 @@ class LoadImageShaderEditor(plugin.BlenderLoadPlugin):
     def _load(
         self,
         item: LoadItem,
-        new_materials: dict[str, bpy.types.Material],
+        new_material_slots: dict[str, int],
     ) -> list[ContainerItem]:
         context = item.context
         path = self.get_filepath(context)
@@ -99,9 +99,39 @@ class LoadImageShaderEditor(plugin.BlenderLoadPlugin):
                 "No mesh or surface object is selected in Blender."
             )
 
-        current_material = self._get_material(
-            cur_obj, item.options.get("material_slot"), new_materials
-        )
+        # If the currently selected object has one or more materials, let's use
+        # the first one. If it has no material, let's create a new one.
+        material_slot = item.options.get("material_slot")
+        if material_slot == self.CREATE_NEW:
+            material_slot = new_material_slots.get(cur_obj.name, material_slot)
+        if material_slot is None:
+            # Get first slot with a material
+            material_slot = next(
+                (
+                    i for i, material in enumerate(cur_obj.data.materials)
+                    # Ignore empty material slots
+                    if material is not None
+                ), None
+            )
+        if material_slot is None or material_slot == self.CREATE_NEW:
+            # Create a new material
+            current_material = bpy.data.materials.new(name="material")
+            materials = cur_obj.data.materials
+            material_slot = next(
+                (
+                    i for i, slot in enumerate(cur_obj.material_slots)
+                    if slot.link == "DATA" and slot.material is None
+                ),
+                None
+            )
+            if material_slot is None:
+                materials.append(current_material)
+                material_slot = len(materials) - 1
+            else:
+                materials[material_slot] = current_material
+            new_material_slots[cur_obj.name] = material_slot
+        else:
+            current_material = cur_obj.data.materials[material_slot]
 
         if current_material.node_tree is None:
             current_material.use_nodes = True
@@ -157,59 +187,6 @@ class LoadImageShaderEditor(plugin.BlenderLoadPlugin):
         return self.container_from_record(
             record, scene_identifier=f"{material.name}/{record['node'].name}"
         )
-
-    def _get_material(
-        self,
-        cur_obj: bpy.types.Object,
-        material_slot: Any,
-        new_materials: dict[str, bpy.types.Material],
-    ) -> bpy.types.Material:
-        """Material of the slot to load into, a new one when requested.
-
-        Args:
-            cur_obj (bpy.types.Object): Object to load into.
-            material_slot (Any): Index of the material slot, 'CREATE_NEW'
-                or None for the first slot with a material.
-            new_materials (dict[str, bpy.types.Material]): New materials
-                by object name, shared by the images loaded together.
-
-        """
-        # If the currently selected object has one or more materials, let's use
-        # the first one. If it has no material, let's create a new one.
-        if material_slot is None:
-            # Get first slot with a material
-            material_slot = next(
-                (
-                    i for i, material in enumerate(cur_obj.data.materials)
-                    # Ignore empty material slots
-                    if material is not None
-                ), None
-            )
-        if material_slot is not None and material_slot != self.CREATE_NEW:
-            return cur_obj.data.materials[material_slot]
-
-        current_material: Optional[bpy.types.Material] = new_materials.get(
-            cur_obj.name
-        )
-        if current_material is not None:
-            return current_material
-
-        # Create a new material
-        current_material = bpy.data.materials.new(name="material")
-        materials = cur_obj.data.materials
-        material_slot = next(
-            (
-                i for i, slot in enumerate(cur_obj.material_slots)
-                if slot.link == "DATA" and slot.material is None
-            ),
-            None
-        )
-        if material_slot is None:
-            materials.append(current_material)
-        else:
-            materials[material_slot] = current_material
-        new_materials[cur_obj.name] = current_material
-        return current_material
 
     def _remove_container(self, container: ContainerItem) -> None:
         """Remove the Image Texture node."""

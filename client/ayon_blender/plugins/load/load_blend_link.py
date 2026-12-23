@@ -24,6 +24,7 @@ from ayon_blender.api.plugin_load import (
 )
 from ayon_blender.api.pipeline import (
     metadata_update,
+    containerise,
     get_container_name,
     show_message
 )
@@ -64,9 +65,15 @@ class BlendLinkLoader(plugin.BlenderLoadPlugin):
             if local_copy:
                 loaded_collection = local_copy
 
-        return [self.containerise(
-            context, name, namespace, [loaded_collection]
-        )]
+        container_collection = containerise(
+            name=name,
+            namespace=namespace,
+            nodes=[loaded_collection],
+            context=context.to_legacy_dict(),
+            loader=self.identifier,
+        )
+
+        return [self.container_from_node(container_collection)]
 
     def update(
         self, items: list[tuple[ContainerItem, RepresentationContext]]
