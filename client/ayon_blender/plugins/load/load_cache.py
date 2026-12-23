@@ -6,7 +6,17 @@ from typing import Dict, List, Optional, Union
 import bpy
 
 from ayon_core.lib import BoolDef
-from ayon_core.pipeline import AYON_CONTAINER_ID
+from ayon_core.pipeline import (
+    AYON_CONTAINER_ID,
+    get_current_host_name,
+    get_current_project_name,
+)
+from ayon_core.pipeline.colorspace import (
+    get_colorspace_name_from_filepath,
+    get_current_context_imageio_config_preset,
+    get_imageio_file_rules,
+)
+from ayon_core.settings import get_project_settings
 
 from ayon_blender.api.constants import (
     AYON_PROPERTY,
@@ -214,8 +224,11 @@ class CacheModelLoader(plugin.BlenderLoader):
 
         relative = bpy.context.preferences.filepaths.use_relative_paths
 
-        if any(libpath.lower().endswith(ext)
-               for ext in [".usd", ".usda", ".usdc", ".usdz"]):
+        is_usd = any(
+            libpath.lower().endswith(ext)
+            for ext in [".usd", ".usda", ".usdc", ".usdz"]
+        )
+        if is_usd:
             # USD
             bpy.ops.wm.usd_import(
                 filepath=libpath,
@@ -237,6 +250,8 @@ class CacheModelLoader(plugin.BlenderLoader):
             )
 
         objects = lib.get_selection()
+        if is_usd:
+            self._set_usd_image_colorspaces(objects)
 
         for obj in objects:
             # reparent top object to asset_group
@@ -263,6 +278,54 @@ class CacheModelLoader(plugin.BlenderLoader):
 
             ayon_info = obj[AYON_PROPERTY]
             ayon_info.update({"container_name": group_name})
+
+    def _set_usd_image_colorspaces(self, objects: List[bpy.types.Object]):
+        """Apply ImageIO colorspaces to textures imported from a USD file."""
+        project_name = get_current_project_name()
+        host_name = get_current_host_name()
+        project_settings = get_project_settings(project_name)
+        config_data = get_current_context_imageio_config_preset(
+            project_settings=project_settings
+        )
+        if not config_data:
+            return
+
+        file_rules = get_imageio_file_rules(
+            project_name, host_name, project_settings
+        )
+
+        images = set()
+        for obj in objects:
+            for material_slot in obj.material_slots:
+                material = material_slot.material
+                if not (material and material.use_nodes and material.node_tree):
+                    continue
+                images.update(lib.iter_images_in_node_tree(material.node_tree))
+
+        for image in images:
+            if not image.filepath or not hasattr(image, "colorspace_settings"):
+                continue
+            resolved_path = bpy.path.abspath(image.filepath)
+            colorspace = get_colorspace_name_from_filepath(
+                resolved_path,
+                host_name,
+                project_name,
+                config_data=config_data,
+                file_rules=file_rules,
+                project_settings=project_settings,
+            )
+            if not colorspace:
+                continue
+            try:
+                image.colorspace_settings.name = colorspace
+            except TypeError as exc:
+                self.log.warning(
+                    "Colorspace '%s' not found in current color management "
+                    "for image '%s'. See:\n%s",
+                    colorspace,
+                    image.name,
+                    exc,
+                )
 
         plugin.deselect_all()
 
