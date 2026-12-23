@@ -334,6 +334,7 @@ class CacheModelLoader(plugin.BlenderLoader):
                 config_data=config_data,
                 file_rules=file_rules,
                 project_settings=project_settings,
+                validate=False,
             )
             if not colorspace:
                 continue
