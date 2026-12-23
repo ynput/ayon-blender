@@ -797,6 +797,67 @@ class Checker:
             bpy.data.materials.remove(material)
         return self.compare_clean(baseline)
 
+    def check_change_representation(self):
+        """Update to another product and to another representation.
+
+        The plugin that loaded a container updates it, as the Switch
+            Folder dialog does.
+        """
+        from ayon_core.pipeline.load import (
+            LoadItem,
+            get_representation_path_from_context,
+        )
+
+        cache = self.contexts("pointcacheMain", "abc")[-1]
+        model = self.contexts("modelMain", "abc")[-1]
+        model_usd = next(
+            context for context in self.contexts("modelMain", "usd")
+            if context.version_entity["id"] == model.version_entity["id"]
+        )
+        baseline = snapshot()
+        load_context = self.load_context()
+        result = load_context.load_representations(
+            "CacheModelLoader", [LoadItem(cache), LoadItem(model)]
+        )
+        expect_success(result, "Load")
+        targets = [model, model_usd]
+        result = load_context.change_representations(
+            zip(result.containers, targets)
+        )
+        expect_success(result, "Change representations")
+
+        expected = [context.representation_id for context in targets]
+        expect(
+            [c.representation_id for c in result.containers] == expected,
+            "Changed containers don't have the new representations",
+        )
+        records = {
+            record["representation"]: record for record in scene_records()
+        }
+        expect(sorted(records) == sorted(expected),
+               "Scene metadata doesn't store the new representations")
+        notes = []
+        for container, context in zip(result.containers, targets):
+            record = records[context.representation_id]
+            expect(
+                os.path.normpath(record["libpath"])
+                == os.path.normpath(get_representation_path_from_context(
+                    context.to_legacy_dict()
+                )),
+                f"'{container.id}' still loads {record['libpath']}",
+            )
+            if record["name"] != context.product_name:
+                notes.append(
+                    f"'{container.id}' keeps product name"
+                    f" '{record['name']}' and label '{container.label}'"
+                    f" after the update to {context.product_name}"
+                )
+        expect_success(
+            load_context.remove_containers(result.containers), "Remove"
+        )
+        notes.append(self.compare_clean(baseline))
+        return "; ".join(note for note in notes if note)
+
     def check_undo(self):
         """A load, an update and a remove are one undo step each.
 
@@ -1039,6 +1100,7 @@ def main():
         ("AppendBlendLoader", checker.check_workfile),
         ("JsonLayoutLoader", checker.check_layout),
         ("Scene inventory", checker.check_scene_inventory),
+        ("Change representation", checker.check_change_representation),
         ("Undo", checker.check_undo),
         ("Legacy containers", checker.check_legacy_containers),
     ]
