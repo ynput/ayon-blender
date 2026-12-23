@@ -146,6 +146,11 @@ class ExtractUSD(plugin.BlenderExtractor,
             'files': filename,
             "stagingDir": stagingdir,
         }
+        texture_colorspaces = self.collect_texture_colorspaces(selected)
+        if texture_colorspaces:
+            representation["data"] = {
+                "textureColorspaces": texture_colorspaces
+            }
 
         instance.data.setdefault("representations", []).append(representation)
         self.log.debug("Extracted instance '%s' to: %s",
@@ -349,6 +354,42 @@ class ExtractUSD(plugin.BlenderExtractor,
                 relative_filepath = os.path.relpath(src, texture_dir)
                 dst = os.path.join(publish_dir, "textures", relative_filepath)
                 transfers.append([src, dst])
+
+    def collect_texture_colorspaces(
+        self, objects: list[bpy.types.Object]
+    ) -> dict[str, str]:
+        """Collect per-texture colorspace names from exported materials.
+
+        Keyed by texture basename so the mapping stays valid across `KEEP`,
+        `PRESERVE`, and `NEW` export modes. Stored separately from
+        `representation["colorspaceData"]`, which expects a single colorspace
+        for the entire representation.
+
+        Args:
+            objects (list[bpy.types.Object]): Objects exported to USD.
+
+        Returns:
+            dict[str, str]: Mapping of texture filename to colorspace name.
+        """
+        texture_colorspaces: dict[str, str] = {}
+        for obj in objects:
+            for material_slot in obj.material_slots:
+                material = material_slot.material
+                if not (material and material.use_nodes and material.node_tree):
+                    continue
+                for image in lib.iter_images_in_node_tree(material.node_tree):
+                    if (
+                        not image.filepath
+                        or not hasattr(image, "colorspace_settings")
+                    ):
+                        continue
+                    filename = os.path.basename(
+                        bpy.path.abspath(image.filepath)
+                    )
+                    colorspace = image.colorspace_settings.name
+                    if filename and colorspace:
+                        texture_colorspaces[filename] = colorspace
+        return texture_colorspaces
 
 
 class ExtractModelUSD(ExtractUSD):
