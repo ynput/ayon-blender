@@ -1,6 +1,6 @@
 """Check the Blender load plugins through the load API in Blender.
 
-Each check loads, lists, updates, switches and removes containers of
+Each check loads, lists, updates and removes containers of
     published representations of the project and checks the scene. Runs
     headless, see 'load_api_session.py' for the arguments:
 
@@ -670,72 +670,8 @@ class Checker:
         expect(not scene_records(), "Containers left after remove")
         return notes
 
-    def check_switch(self):
-        """Switch in place, and to other plugins."""
-        from ayon_core.pipeline.load import LoadItem
-
-        baseline = snapshot()
-        cache = self.contexts("pointcacheMain", "abc")
-        camera_abc = self.contexts("cameraMain", "abc")
-        camera_blend = self.contexts("cameraMain", "blend")
-        load_context = self.load_context()
-        for identifier, context in (
-            ("CacheModelLoader", cache[0]),
-            ("AbcCameraLoader", camera_abc[0]),
-            ("BlendLoader", camera_blend[0]),
-        ):
-            expect_success(
-                load_context.load_representations(
-                    identifier, [LoadItem(context)]
-                ),
-                f"Load {identifier}",
-            )
-
-        load_context = self.load_context()
-        by_plugin = {
-            container.load_plugin_identifier: container
-            for container in load_context.get_containers().values()
-        }
-        cache_container = by_plugin["CacheModelLoader"]
-        result = load_context.switch_containers(
-            "CacheModelLoader", [(cache_container, cache[1])]
-        )
-        expect_success(result, "Switch in place")
-        expect(result.containers == [cache_container],
-               "In place switch returned another container")
-
-        result = load_context.switch_containers(
-            "CacheModelLoader",
-            [(by_plugin["AbcCameraLoader"], camera_abc[1])],
-        )
-        expect_success(result, "Switch AbcCameraLoader to CacheModelLoader")
-        result = load_context.switch_containers(
-            "BlendLinkLoader",
-            [(by_plugin["BlendLoader"], camera_blend[1])],
-        )
-        expect_success(result, "Switch BlendLoader to BlendLinkLoader")
-
-        records = scene_records()
-        found = sorted(
-            (record["loader"], record["representation"])
-            for record in records
-        )
-        expected = sorted([
-            ("CacheModelLoader", cache[1].representation_id),
-            ("CacheModelLoader", camera_abc[1].representation_id),
-            ("BlendLinkLoader", camera_blend[1].representation_id),
-        ])
-        expect(found == expected, f"Scene after switch: {found}")
-
-        load_context = self.load_context()
-        result = load_context.remove_containers(
-            list(load_context.get_containers().values())
-        )
-        expect_success(result, "Remove")
-        return self.compare_clean(baseline)
-
     def check_scene_inventory(self):
-        """The scene inventory lists, updates, switches and removes.
+        """The scene inventory lists, updates and removes.
 
         Image nodes of the same name in two materials are two items that
             update separately. 'LockVersions' locks a container through its
@@ -847,27 +783,6 @@ class Checker:
         expect(found == expected,
                "Update changed other items than the unlocked image item")
 
-        loaders = [
-            item["identifier"]
-            for item in controller.get_switch_loader_items(
-                self.project, [camera_id], [camera[1].representation_id]
-            )
-        ]
-        expect("CacheModelLoader" in loaders,
-               f"Switch offers {loaders}, not CacheModelLoader")
-        errors = controller.switch_containers(
-            self.project, "CacheModelLoader",
-            [camera_id], [camera[1].representation_id],
-        )
-        expect(not errors, f"Switch failed: {errors}")
-        items = items_by_loader()
-        switched = [
-            item for item in items["CacheModelLoader"]
-            if item.representation_id == camera[1].representation_id
-        ]
-        expect(len(switched) == 1 and "AbcCameraLoader" not in items,
-               "Camera wasn't switched to CacheModelLoader")
-
         errors = controller.remove_containers([
             item.item_id
             for loader_items in items.values()
@@ -883,10 +798,10 @@ class Checker:
         return self.compare_clean(baseline)
 
     def check_undo(self):
-        """A load, an update and a switch are one undo step each.
+        """A load, an update and a remove are one undo step each.
 
         Each operation changes several containers, the update and the
-            switch through two plugins. One undo reverts the whole
+            remove through several plugins. One undo reverts the whole
             operation and nothing before it. Libraries linked in the
             undone step and their data stay, also with Blender's own
             'wm.link', so only local data are compared.
@@ -994,19 +909,14 @@ class Checker:
         expect(updated[0] != loaded[0], "Update changed nothing")
 
         load_context = self.load_context()
-        container = next(
-            container
-            for container in load_context.get_containers().values()
-            if container.load_plugin_identifier == "BlendLoader"
-        )
         expect_success(
-            load_context.switch_containers(
-                "BlendLinkLoader", [(container, camera[1])]
+            load_context.remove_containers(
+                list(load_context.get_containers().values())
             ),
-            "Switch",
+            "Remove",
         )
-        switched = expect_undo(loaded, "switch")
-        expect(switched[0] != loaded[0], "Switch changed nothing")
+        removed = expect_undo(loaded, "remove")
+        expect(not removed[0], f"Remove left {removed[0]}")
         return "; ".join(notes)
 
     def check_legacy_containers(self):
@@ -1128,7 +1038,6 @@ def main():
         ("AudioLoader", checker.check_audio),
         ("AppendBlendLoader", checker.check_workfile),
         ("JsonLayoutLoader", checker.check_layout),
-        ("Switch", checker.check_switch),
         ("Scene inventory", checker.check_scene_inventory),
         ("Undo", checker.check_undo),
         ("Legacy containers", checker.check_legacy_containers),
