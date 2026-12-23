@@ -38,6 +38,8 @@ class JsonLayoutLoader(plugin.BlenderLoadPlugin):
 
     label = "Load Layout"
 
+    animation_creator_name = "CreateAnimation"
+
     def _remove(self, asset_group):
         containers = []
         for obj in asset_group.children:
@@ -284,7 +286,7 @@ class JsonLayoutLoader(plugin.BlenderLoadPlugin):
 
         self._remove(asset_group)
 
-        self._process(str(libpath), metadata["asset_name"], asset_group, actions)
+        self._process(str(libpath), asset_group, actions)
 
         asset_group.matrix_basis = mat
 
