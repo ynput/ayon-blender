@@ -292,7 +292,7 @@ class CacheModelLoader(plugin.BlenderLoader):
         """Apply ImageIO colorspaces to textures imported from a USD file."""
         project_name = context["project"]["name"]
         folder_path = context["folder"]["path"]
-        task_name = context["task"]["name"]
+        task_name = context.get("task", {}).get("name")
         host_name = get_current_host_name()
         project_settings = get_project_settings(project_name)
         config_data = get_imageio_config_preset(
