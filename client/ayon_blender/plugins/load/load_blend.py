@@ -208,7 +208,7 @@ class BlendLoader(plugin.BlenderLoadPlugin):
 
         return container, members
 
-    def load(self, item: LoadItem) -> list[ContainerItem]:
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
         context = item.context
         libpath = self.get_filepath(context)
         folder_name = context.folder_entity["name"]
@@ -248,7 +248,7 @@ class BlendLoader(plugin.BlenderLoadPlugin):
         container[AYON_PROPERTY] = data
         return [self.container_from_node(container)]
 
-    def update(
+    def _update_container(
         self, container: ContainerItem, context: RepresentationContext
     ) -> list[ContainerItem]:
         """Update the loaded asset.
@@ -335,7 +335,7 @@ class BlendLoader(plugin.BlenderLoadPlugin):
 
         return [self.container_from_node(asset_group)]
 
-    def remove_batch(
+    def remove(
         self, containers: list[ContainerItem]
     ) -> list[LoadItemResult]:
         """Remove containers from the Blender scene."""

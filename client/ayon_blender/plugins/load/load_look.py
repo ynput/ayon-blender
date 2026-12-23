@@ -69,7 +69,7 @@ class BlendLookLoader(plugin.BlenderLoadPlugin):
                 return container
         return None
 
-    def load(self, item: LoadItem) -> list[ContainerItem]:
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
         context = item.context
         options = item.options
         libpath = self.get_filepath(context)
@@ -113,7 +113,7 @@ class BlendLookLoader(plugin.BlenderLoadPlugin):
 
         return [self.container_from_node(container)]
 
-    def update(
+    def _update_container(
         self, container: ContainerItem, context: RepresentationContext
     ) -> Optional[list[ContainerItem]]:
         """Update the loaded material datalock.
@@ -156,7 +156,7 @@ class BlendLookLoader(plugin.BlenderLoadPlugin):
                     "Library already exists."
                     " Merging container with existing containerized library."
                 )
-                self.remove(container)
+                self._remove_container(container)
                 return [existing_container]
             else:
                 # Update current container to point to the
@@ -170,7 +170,7 @@ class BlendLookLoader(plugin.BlenderLoadPlugin):
         new_metadata["representation"] = context.representation_id
         metadata_update(collection, new_metadata)
 
-    def remove(self, container: ContainerItem) -> None:
+    def _remove_container(self, container: ContainerItem) -> None:
         """Remove an existing container from a Blender scene.
 
         Warning:

@@ -48,7 +48,7 @@ class BlendActionLoader(plugin.BlenderLoadPlugin):
             )
         ]
 
-    def load(self, item: LoadItem) -> list[ContainerItem]:
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
         context = item.context
         options = item.options
         libpath = self.get_filepath(context)
@@ -98,7 +98,7 @@ class BlendActionLoader(plugin.BlenderLoadPlugin):
 
         return [self.container_from_node(container)]
 
-    def update(
+    def _update_container(
         self, container: ContainerItem, context: RepresentationContext
     ) -> None:
         """Update the loaded asset.
@@ -124,7 +124,7 @@ class BlendActionLoader(plugin.BlenderLoadPlugin):
             collection, {"representation": context.representation_id}
         )
 
-    def remove(self, container: ContainerItem) -> None:
+    def _remove_container(self, container: ContainerItem) -> None:
         """Remove an existing container from a Blender scene.
 
         Warning:

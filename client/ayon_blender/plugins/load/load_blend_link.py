@@ -41,7 +41,7 @@ class BlendLinkLoader(plugin.BlenderLoadPlugin):
 
     label = "Link Blend Hierarchy"
 
-    def load(self, item: LoadItem) -> list[ContainerItem]:
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
         context = item.context
         options = item.options
         filepath = self.get_filepath(context)
@@ -68,7 +68,7 @@ class BlendLinkLoader(plugin.BlenderLoadPlugin):
             context, name, namespace, [loaded_collection]
         )]
 
-    def update_batch(
+    def update(
         self, items: list[tuple[ContainerItem, RepresentationContext]]
     ) -> list[LoadItemResult]:
         """Update the loaded assets.
@@ -119,7 +119,7 @@ class BlendLinkLoader(plugin.BlenderLoadPlugin):
                 )
         return results
 
-    def remove_batch(
+    def remove(
         self, containers: list[ContainerItem]
     ) -> list[LoadItemResult]:
         """Remove existing containers from the Blender scene."""

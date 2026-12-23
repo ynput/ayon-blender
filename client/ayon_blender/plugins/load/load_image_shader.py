@@ -62,7 +62,7 @@ class LoadImageShaderEditor(plugin.BlenderLoadPlugin):
             if obj.type in {'MESH', 'SURFACE'}:
                 return obj
 
-    def load_batch(self, items: list[LoadItem]) -> list[LoadItemResult]:
+    def load(self, items: list[LoadItem]) -> list[LoadItemResult]:
         """Load images into materials of the selected object.
 
         Images loaded together into a new material share one new material.
@@ -78,9 +78,6 @@ class LoadImageShaderEditor(plugin.BlenderLoadPlugin):
                 continue
             results.append(LoadItemResult(item, containers))
         return results
-
-    def load(self, item: LoadItem) -> list[ContainerItem]:
-        return self._load(item, {})
 
     def _load(
         self,
@@ -214,7 +211,7 @@ class LoadImageShaderEditor(plugin.BlenderLoadPlugin):
         new_materials[cur_obj.name] = current_material
         return current_material
 
-    def remove(self, container: ContainerItem) -> None:
+    def _remove_container(self, container: ContainerItem) -> None:
         """Remove the Image Texture node."""
 
         image_texture_node: bpy.types.ShaderNodeTexImage = (
@@ -228,7 +225,7 @@ class LoadImageShaderEditor(plugin.BlenderLoadPlugin):
         # Delete the image if it remains unused
         self.remove_image_if_unused(image)
 
-    def update(
+    def _update_container(
         self, container: ContainerItem, context: RepresentationContext
     ) -> None:
         """Update the Image Texture node to new context version."""

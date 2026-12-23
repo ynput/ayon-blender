@@ -280,7 +280,7 @@ class CacheModelLoader(plugin.BlenderLoadPlugin):
             for collection in group_collections:
                 collection.objects.link(obj)
 
-    def load(self, item: LoadItem) -> list[ContainerItem]:
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
         context = item.context
         options = item.options
         libpath = self.get_filepath(context)
@@ -317,7 +317,7 @@ class CacheModelLoader(plugin.BlenderLoadPlugin):
         }
         return [self.container_from_node(asset_group)]
 
-    def update(
+    def _update_container(
         self, container: ContainerItem, context: RepresentationContext
     ) -> None:
         """Update the loaded asset.
@@ -381,7 +381,7 @@ class CacheModelLoader(plugin.BlenderLoadPlugin):
         metadata["representation"] = context.representation_id
         metadata["project_name"] = context.project_name
 
-    def remove_batch(
+    def remove(
         self, containers: list[ContainerItem]
     ) -> list[LoadItemResult]:
         """Remove containers from the Blender scene.

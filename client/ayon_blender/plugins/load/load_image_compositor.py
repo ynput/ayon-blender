@@ -23,7 +23,7 @@ class LoadImageCompositor(plugin.BlenderLoadPlugin):
 
     label = "Load in Compositor"
 
-    def load(self, item: LoadItem) -> list[ContainerItem]:
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
         context = item.context
         path = self.get_filepath(context)
         namespace, _ = self.get_container_names(item)
@@ -52,7 +52,7 @@ class LoadImageCompositor(plugin.BlenderLoadPlugin):
 
         return [self.container_from_node(img_comp_node)]
 
-    def remove(self, container: ContainerItem) -> None:
+    def _remove_container(self, container: ContainerItem) -> None:
         """Remove the image comp node"""
         img_comp_node = container.transient_data["node"]
         image: Optional[bpy.types.Image] = img_comp_node.image
@@ -64,7 +64,7 @@ class LoadImageCompositor(plugin.BlenderLoadPlugin):
         # Delete the image if it remains unused
         self.remove_image_if_unused(image)
 
-    def update(
+    def _update_container(
         self, container: ContainerItem, context: RepresentationContext
     ) -> None:
         """Update the image comp node to new context version."""

@@ -60,7 +60,7 @@ class AppendBlendLoader(plugin.BlenderLoadPlugin):
         "type": "awesome-font", "name": "arrow-circle-down", "color": "#775555"
     }
 
-    def load(self, item: LoadItem) -> list[ContainerItem]:
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
         path = self.filepath_from_context(item.context)
         append_workfile(item.context, path, False)
 

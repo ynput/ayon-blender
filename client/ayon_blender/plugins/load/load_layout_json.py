@@ -153,7 +153,7 @@ class JsonLayoutLoader(plugin.BlenderLoadPlugin):
         #     # data={"dependencies": context["representation"]["id"]}
         # )
 
-    def load(self, item: LoadItem) -> list[ContainerItem]:
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
         context = item.context
         libpath = self.get_filepath(context)
         folder_name = context.folder_entity["name"]
@@ -184,7 +184,7 @@ class JsonLayoutLoader(plugin.BlenderLoadPlugin):
         }
         return [self.container_from_node(asset_group)]
 
-    def update(
+    def _update_container(
         self, container: ContainerItem, context: RepresentationContext
     ) -> None:
         """Update the loaded asset.
@@ -292,7 +292,7 @@ class JsonLayoutLoader(plugin.BlenderLoadPlugin):
         metadata["representation"] = repre_entity["id"]
         metadata["project_name"] = context.project_name
 
-    def remove(self, container: ContainerItem) -> None:
+    def _remove_container(self, container: ContainerItem) -> None:
         """Remove an existing container from a Blender scene.
 
         Arguments:

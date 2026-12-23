@@ -88,7 +88,7 @@ class AudioLoader(plugin.BlenderLoadPlugin):
     label = "Load Audio"
     icon = {"type": "awesome-font", "name": "volume-up", "color": "orange"}
 
-    def load(self, item: LoadItem) -> list[ContainerItem]:
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
         context = item.context
         libpath = self.get_filepath(context)
         folder_name = context.folder_entity["name"]
@@ -143,7 +143,7 @@ class AudioLoader(plugin.BlenderLoadPlugin):
         }
         return [self.container_from_node(asset_group)]
 
-    def update(
+    def _update_container(
         self, container: ContainerItem, context: RepresentationContext
     ) -> None:
         """Update an audio strip in the sequence editor.
@@ -233,7 +233,7 @@ class AudioLoader(plugin.BlenderLoadPlugin):
         metadata["audio"] = new_audio
         metadata["project_name"] = context.project_name
 
-    def remove(self, container: ContainerItem) -> None:
+    def _remove_container(self, container: ContainerItem) -> None:
         """Remove an audio strip from the sequence editor and the container.
 
         Arguments:

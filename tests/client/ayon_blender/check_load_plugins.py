@@ -632,13 +632,13 @@ class Checker:
         # The loader maps elements to plugins that don't exist anymore
         plugin._get_loader_identifier = {"model": "BlendLoader"}.get
         loaded = []
-        load_batch = load_context.get_plugin("BlendLoader").load_batch
+        load = load_context.get_plugin("BlendLoader").load
 
-        def counted_load_batch(items):
+        def counted_load(items):
             loaded.append(len(items))
-            return load_batch(items)
+            return load(items)
 
-        load_context.get_plugin("BlendLoader").load_batch = counted_load_batch
+        load_context.get_plugin("BlendLoader").load = counted_load
         result = load_context.load_representations(
             "JsonLayoutLoader", [LoadItem(layout_contexts[0])]
         )
