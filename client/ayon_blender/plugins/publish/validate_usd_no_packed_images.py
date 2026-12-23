@@ -61,7 +61,7 @@ class ValidateUSDNoPackedImages(
 
     def _exports_packed_textures(self, instance) -> bool:
         """Return whether ExtractUSD will export and publish packed images."""
-        # Legacy Blender (<4.2) only exports textures when mode is NEW.
+        # Only NEW reliably exports packed images next to the USD.
         project_settings = instance.context.data["project_settings"]
         extract_settings = (
             project_settings["blender"]["publish"].get("ExtractUSD", {})

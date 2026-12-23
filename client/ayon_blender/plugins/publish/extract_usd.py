@@ -135,8 +135,8 @@ class ExtractUSD(plugin.BlenderExtractor,
         plugin.deselect_all()
 
         # Textures written by the export are referenced relative to the USD, so
-        # they have to be published beside it. This applies to every mode:
-        # `KEEP`/`PRESERVE` publish only the generated ones, `NEW` all of them.
+        # they have to be published beside it (e.g. copied textures in `NEW`
+        # or generated textures written to `<stagingdir>/textures/`).
         self.collect_and_transfer_textures(instance, stagingdir)
 
         # Add representation
