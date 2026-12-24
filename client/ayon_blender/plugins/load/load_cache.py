@@ -329,9 +329,11 @@ class CacheModelLoader(plugin.BlenderLoader):
             if not path_str:
                 continue
 
-            colorspace = Usd.ColorSpaceAPI.ComputeColorSpaceName(
-                file_attr, None
-            )
+            colorspace = file_attr.GetColorSpace()
+            if not colorspace and prim.HasAPI(Usd.ColorSpaceAPI):
+                cs_attr = Usd.ColorSpaceAPI(prim).GetColorSpaceNameAttr()
+                if cs_attr:
+                    colorspace = cs_attr.Get()
             if not colorspace:
                 continue
 
