@@ -121,9 +121,7 @@ class JsonLayoutLoader(plugin.BlenderLoadPlugin):
             if context is None:
                 self.log.error(f"Representation '{repre_id}' not found")
                 continue
-            items_by_identifier[identifier].append(LoadItem(
-                context, options=options, parent_id=asset_group.name
-            ))
+            items_by_identifier[identifier].append(LoadItem(context, options))
 
         for identifier, items in items_by_identifier.items():
             result = self.load_context.load_representations(
