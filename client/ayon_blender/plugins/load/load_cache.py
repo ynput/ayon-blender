@@ -258,7 +258,7 @@ class CacheModelLoader(plugin.BlenderLoader):
 
         objects = lib.get_selection()
         if is_usd:
-            self._set_usd_image_colorspaces(objects, context)
+            self._set_usd_image_colorspaces(objects, libpath, context)
 
         for obj in objects:
             # reparent top object to asset_group
@@ -290,21 +290,75 @@ class CacheModelLoader(plugin.BlenderLoader):
 
         return objects
 
+    def _get_usd_texture_colorspaces(self, libpath: str) -> Dict[str, str]:
+        """Read per-texture colorspaces authored with USD ColorSpaceAPI.
+
+        Returns an empty dict if `pxr` or `Usd.ColorSpaceAPI` is unavailable
+        or if the stage cannot be opened.
+        """
+        try:
+            from pxr import Usd
+        except ImportError:
+            self.log.debug(
+                "pxr is not available; falling back to ImageIO colorspace "
+                "rules for USD textures."
+            )
+            return {}
+
+        if not hasattr(Usd, "ColorSpaceAPI"):
+            self.log.debug(
+                "Usd.ColorSpaceAPI is not available in this OpenUSD build; "
+                "falling back to ImageIO colorspace rules."
+            )
+            return {}
+
+        stage = Usd.Stage.Open(libpath)
+        if not stage:
+            self.log.debug("Unable to open USD stage: %s", libpath)
+            return {}
+
+        cache = None
+        if hasattr(Usd.ColorSpaceAPI, "ColorSpaceCache"):
+            cache = Usd.ColorSpaceAPI.ColorSpaceCache()
+
+        texture_colorspaces: Dict[str, str] = {}
+        for prim in stage.Traverse():
+            file_attr = prim.GetAttribute("inputs:file")
+            if not file_attr:
+                continue
+            asset_path = file_attr.Get()
+            if not asset_path:
+                continue
+            path_str = getattr(asset_path, "resolvedPath", "") or getattr(
+                asset_path, "path", ""
+            )
+            if not path_str:
+                continue
+
+            if cache is not None:
+                colorspace = Usd.ColorSpaceAPI.ComputeColorSpaceName(
+                    file_attr, cache
+                )
+            else:
+                colorspace = Usd.ColorSpaceAPI.ComputeColorSpaceName(file_attr)
+            if not colorspace:
+                continue
+
+            filename = os.path.basename(path_str)
+            if filename:
+                texture_colorspaces[filename] = str(colorspace)
+
+        return texture_colorspaces
+
     def _set_usd_image_colorspaces(
-        self, objects: List[bpy.types.Object], context: Dict
+        self, objects: List[bpy.types.Object], libpath: str, context: Dict
     ):
         """Apply texture colorspaces to images imported from a USD file.
 
-        Prefers per-texture colorspaces stored in
-        `representation["data"]["textureColorspaces"]` and falls back to
-        AYON ImageIO file rules.
+        Uses colorspaces authored via USD `ColorSpaceAPI` when present, and
+        falls back to AYON ImageIO file rules otherwise.
         """
-        texture_colorspaces = (
-            context["representation"]
-            .get("data", {})
-            .get("textureColorspaces")
-            or {}
-        )
+        usd_colorspaces = self._get_usd_texture_colorspaces(libpath)
         project_name = context["project"]["name"]
         folder_path = context["folder"]["path"]
         task_entity = context.get("task")
@@ -324,7 +378,7 @@ class CacheModelLoader(plugin.BlenderLoader):
             if config_data
             else None
         )
-        if not texture_colorspaces and not config_data:
+        if not usd_colorspaces and not config_data:
             return
 
         images = set()
@@ -339,7 +393,7 @@ class CacheModelLoader(plugin.BlenderLoader):
             if not image.filepath or not hasattr(image, "colorspace_settings"):
                 continue
             resolved_path = bpy.path.abspath(image.filepath)
-            colorspace = texture_colorspaces.get(
+            colorspace = usd_colorspaces.get(
                 os.path.basename(resolved_path)
             )
             if not colorspace and config_data:
