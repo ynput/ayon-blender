@@ -88,14 +88,6 @@ class AbcCameraLoader(plugin.BlenderLoader):
                     name_data = obj.data.name
                     obj.data.name = f"{group_name}:{name_data}"
 
-        # Add AYON metadata
-        for obj in objects:
-            if not obj.get(AYON_PROPERTY):
-                obj[AYON_PROPERTY] = dict()
-
-            ayon_info = obj[AYON_PROPERTY]
-            ayon_info.update({"container_name": group_name})
-
         plugin.deselect_all()
 
         return objects
@@ -149,9 +141,7 @@ class AbcCameraLoader(plugin.BlenderLoader):
             "representation": context["representation"]["id"],
             "libpath": libpath,
             "asset_name": asset_name,
-            "objectName": group_name,
             "project_name": context["project"]["name"],
-            "options": options or {}
         }
 
         self[:] = objects

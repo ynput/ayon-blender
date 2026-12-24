@@ -146,7 +146,6 @@ class AudioLoader(plugin.BlenderLoader):
             "representation": context["representation"]["id"],
             "libpath": libpath,
             "asset_name": asset_name,
-            "objectName": group_name,
             "audio": audio,
             "project_name": context["project"]["name"],
         }

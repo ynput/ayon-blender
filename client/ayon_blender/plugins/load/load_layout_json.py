@@ -183,7 +183,6 @@ class JsonLayoutLoader(plugin.BlenderLoader):
             "libpath": libpath,
             "asset_name": asset_name,
             "project_name": context["project"]["name"],
-            "objectName": group_name,
         }
 
         self[:] = asset_group.children

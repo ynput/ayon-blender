@@ -258,12 +258,6 @@ class CacheModelLoader(plugin.BlenderLoader):
                             material_slot.material, group_name
                         )
 
-            if not obj.get(AYON_PROPERTY):
-                obj[AYON_PROPERTY] = {}
-
-            ayon_info = obj[AYON_PROPERTY]
-            ayon_info.update({"container_name": group_name})
-
         plugin.deselect_all()
 
         return objects
@@ -325,7 +319,6 @@ class CacheModelLoader(plugin.BlenderLoader):
             # Blender-specific metadata
             "libpath": libpath,
             "asset_name": asset_name,
-            "objectName": group_name,
             "options": options or {}
         }
 

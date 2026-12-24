@@ -120,12 +120,6 @@ class FbxModelLoader(plugin.BlenderLoader):
                 elif anim_data and anim_data.action:
                     plugin.add_namespace(anim_data.action, group_name)
 
-            if not obj.get(AYON_PROPERTY):
-                obj[AYON_PROPERTY] = dict()
-
-            ayon_info = obj[AYON_PROPERTY]
-            ayon_info.update({"container_name": group_name})
-
         plugin.deselect_all()
 
         return objects
@@ -175,7 +169,6 @@ class FbxModelLoader(plugin.BlenderLoader):
             "representation": context["representation"]["id"],
             "libpath": libpath,
             "asset_name": asset_name,
-            "objectName": group_name,
             "project_name": context["project"]["name"],
         }
 

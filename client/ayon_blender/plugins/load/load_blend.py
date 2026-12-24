@@ -257,7 +257,6 @@ class BlendLoader(plugin.BlenderLoader):
             "representation": context["representation"]["id"],
             "libpath": libpath,
             "asset_name": asset_name,
-            "objectName": group_name,
             "members": members,
             "project_name": context["project"]["name"],
         }
