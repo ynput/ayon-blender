@@ -317,9 +317,7 @@ class CacheModelLoader(plugin.BlenderLoader):
             self.log.debug("Unable to open USD stage: %s", libpath)
             return {}
 
-        cache = None
-        if hasattr(Usd.ColorSpaceAPI, "ColorSpaceCache"):
-            cache = Usd.ColorSpaceAPI.ColorSpaceCache()
+        cache = Usd.ColorSpaceAPI.ColorSpaceCache()
 
         texture_colorspaces: Dict[str, str] = {}
         for prim in stage.Traverse():
@@ -329,18 +327,13 @@ class CacheModelLoader(plugin.BlenderLoader):
             asset_path = file_attr.Get()
             if not asset_path:
                 continue
-            path_str = getattr(asset_path, "resolvedPath", "") or getattr(
-                asset_path, "path", ""
-            )
+            path_str = asset_path.resolvedPath or asset_path.path
             if not path_str:
                 continue
 
-            if cache is not None:
-                colorspace = Usd.ColorSpaceAPI.ComputeColorSpaceName(
-                    file_attr, cache
-                )
-            else:
-                colorspace = Usd.ColorSpaceAPI.ComputeColorSpaceName(file_attr)
+            colorspace = Usd.ColorSpaceAPI.ComputeColorSpaceName(
+                file_attr, cache
+            )
             if not colorspace:
                 continue
 
