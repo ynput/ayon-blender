@@ -364,13 +364,25 @@ class CacheModelLoader(plugin.BlenderLoader):
             if not image.filepath or not hasattr(image, "colorspace_settings"):
                 continue
             resolved_path = bpy.path.abspath(image.filepath)
-            colorspace = usd_colorspaces.get(
+            usd_colorspace = usd_colorspaces.get(
                 os.path.basename(resolved_path)
             )
-            if not colorspace:
-                colorspace = self._get_ayon_default_imageio_colorspace(
-                    context, resolved_path
+            if usd_colorspace:
+                # Blender 5.2+ natively translates USD ColorSpaceAPI interop
+                # IDs (e.g. `lin_ap1_scene`, `data`) during `usd_import()`, so
+                # skip overriding them with ImageIO file rules.
+                self.log.debug(
+                    "Keeping colorspace '%s' imported from USD ColorSpaceAPI "
+                    "('%s') for image '%s'.",
+                    image.colorspace_settings.name,
+                    usd_colorspace,
+                    image.name,
                 )
+                continue
+
+            colorspace = self._get_ayon_default_imageio_colorspace(
+                context, resolved_path
+            )
             if not colorspace:
                 continue
             try:
