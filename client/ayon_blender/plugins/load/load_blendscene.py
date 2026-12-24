@@ -122,7 +122,6 @@ class BlendSceneLoader(plugin.BlenderLoader):
             "namespace": namespace or '',
             "loader": str(self.__class__.__name__),
             "representation": context["representation"]["id"],
-            "libpath": libpath,
             "asset_name": asset_name,
             "members": members,
             "project_name": context["project"]["name"],
@@ -201,7 +200,6 @@ class BlendSceneLoader(plugin.BlenderLoader):
         asset_group[AYON_PROPERTY] = old_data
 
         new_data = {
-            "libpath": libpath,
             "representation": repre_entity["id"],
             "members": members,
             "project_name": context["project"]["name"],

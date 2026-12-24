@@ -144,7 +144,6 @@ class AudioLoader(plugin.BlenderLoader):
             "namespace": namespace or '',
             "loader": str(self.__class__.__name__),
             "representation": context["representation"]["id"],
-            "libpath": libpath,
             "asset_name": asset_name,
             "audio": audio,
             "project_name": context["project"]["name"],
@@ -185,20 +184,7 @@ class AudioLoader(plugin.BlenderLoader):
         )
 
         metadata = asset_group.get(AYON_PROPERTY)
-        group_libpath = metadata["libpath"]
-
-        normalized_group_libpath = (
-            str(Path(bpy.path.abspath(group_libpath)).resolve())
-        )
-        normalized_libpath = (
-            str(Path(bpy.path.abspath(str(libpath))).resolve())
-        )
-        self.log.debug(
-            "normalized_group_libpath:\n  %s\nnormalized_libpath:\n  %s",
-            normalized_group_libpath,
-            normalized_libpath,
-        )
-        if normalized_group_libpath == normalized_libpath:
+        if metadata["representation"] == repre_entity["id"]:
             self.log.info("Library already loaded, not updating...")
             return
 
@@ -239,7 +225,6 @@ class AudioLoader(plugin.BlenderLoader):
 
         window_manager.windows[-1].screen.areas[0].type = old_type
 
-        metadata["libpath"] = str(libpath)
         metadata["representation"] = repre_entity["id"]
         metadata["audio"] = new_audio
         metadata["project_name"] = context["project"]["name"]

@@ -93,7 +93,6 @@ class BlendActionLoader(plugin.BlenderLoader):
             "use_fake_user", True
         )
         # Save the list of objects in the metadata container
-        container_metadata["libpath"] = libpath
         container_metadata["objects"] = empty_obj
         container_metadata["action"] = empty_obj.animation_data.action
 
