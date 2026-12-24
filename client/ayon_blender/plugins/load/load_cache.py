@@ -345,8 +345,7 @@ class CacheModelLoader(plugin.BlenderLoader):
                 continue
 
             filename = os.path.basename(path_str)
-            if filename:
-                texture_colorspaces[filename] = str(colorspace)
+            texture_colorspaces[filename] = str(colorspace)
 
         return texture_colorspaces
 
