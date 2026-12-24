@@ -47,6 +47,10 @@ SKIP_LOADED_VERSION = {
     "CacheModelLoader", "AbcCameraLoader", "FbxCameraLoader", "FbxModelLoader",
     "AudioLoader",
 }
+# Loaders of content that reads the loaded file
+READS_FILE = {"CacheModelLoader", "AbcCameraLoader", "AudioLoader"}
+# Static Alembic content only reads its file with a cache reader
+LOAD_OPTIONS = {"CacheModelLoader": {"always_add_cache_reader": True}}
 
 
 class CheckFailed(Exception):
@@ -208,13 +212,33 @@ def session_uids():
     }
 
 
-def check_loader(host, project_name, loader_name, folder_path, product_name,
-                 repre_name):
+def read_datablocks():
+    """Cache files and sounds the scene reads."""
+    datablocks = set()
+    for obj in bpy.data.objects:
+        for cache_user in (*obj.modifiers, *obj.constraints):
+            if getattr(cache_user, "cache_file", None):
+                datablocks.add(cache_user.cache_file)
+    for scene in bpy.data.scenes:
+        if scene.sequence_editor:
+            datablocks.update(
+                strip.sound for strip in scene.sequence_editor.strips_all
+                if strip.type == "SOUND"
+            )
+    return datablocks
+
+
+def normalize(path):
+    return os.path.normcase(os.path.normpath(bpy.path.abspath(path)))
+
+
+def check_loader(host, project_name, temp_dir, loader_name, folder_path,
+                 product_name, repre_name):
     contexts = find_contexts(
         project_name, folder_path, product_name, repre_name
     )
     expect(len(contexts) >= 2, f"Found {len(contexts)} versions with files")
-    check_cycle(host, get_loader(loader_name), *contexts[-2:])
+    check_cycle(host, get_loader(loader_name), *contexts[-2:], temp_dir)
 
 
 def check_audio(host, project_name, temp_dir):
@@ -253,21 +277,32 @@ def check_audio(host, project_name, temp_dir):
     ), mock.patch.object(
         utils, "get_representation_path_from_context", get_path
     ):
-        check_cycle(host, get_loader("AudioLoader"), *contexts)
+        check_cycle(host, get_loader("AudioLoader"), *contexts, temp_dir)
 
 
-def check_cycle(host, loader, first, second):
+def check_cycle(host, loader, first, second, temp_dir):
     """Load first, update to second, to second again, back to first, remove.
+
+    Content that reads its file is also loaded from a copy of second and
+        updated to second.
     """
+    from unittest import mock
+
     from ayon_core.pipeline.load import (
+        LoaderPlugin,
         load_container,
         remove_container,
         update_container,
+        utils,
     )
     from ayon_blender.api.pipeline import AYON_PROPERTY
 
     reset_scene()
-    load_container(loader, first["representation"])
+    load_container(
+        loader,
+        first["representation"],
+        options=LOAD_OPTIONS.get(loader.__name__),
+    )
     run_main_thread_items()
     container = single_container(host)
     check_stored_data(container)
@@ -288,6 +323,39 @@ def check_cycle(host, loader, first, second):
         container = single_container(host)
         expect(
             session_uids() == before, "Update to the same version reloaded"
+        )
+
+    if loader.__name__ in READS_FILE:
+        # As if loaded with another project root
+        published = utils.get_representation_path_from_context(second)
+        moved_dir = os.path.join(temp_dir, "moved", loader.__name__)
+        os.makedirs(moved_dir)
+        moved = shutil.copy(published, moved_dir)
+        remove_container(container)
+        run_main_thread_items()
+        with mock.patch.object(
+            LoaderPlugin, "filepath_from_context",
+            classmethod(lambda cls, context: moved),
+        ):
+            load_container(
+                loader,
+                second["representation"],
+                options=LOAD_OPTIONS.get(loader.__name__),
+            )
+            run_main_thread_items()
+        container = single_container(host)
+        read = {normalize(datablock.filepath)
+                for datablock in read_datablocks()}
+        expect(read == {normalize(moved)}, f"Loaded the copy, reads {read}")
+
+        update_container(container, second["version"]["version"])
+        run_main_thread_items()
+        container = single_container(host)
+        read = {normalize(datablock.filepath)
+                for datablock in read_datablocks()}
+        expect(
+            read == {normalize(published)},
+            f"Update of the copy to the same version reads {read}"
         )
 
     # A container stored before the keys were dropped
@@ -363,11 +431,16 @@ def check_layout_extractor(host, project_name, temp_dir):
 def main():
     args = parse_args()
     host = install(args)
+    temp_dir = tempfile.mkdtemp(prefix="ayon_blender_container_data_")
     checks = [
-        (case[0], lambda case=case: check_loader(host, args.project, *case))
+        (
+            case[0],
+            lambda case=case: check_loader(
+                host, args.project, temp_dir, *case
+            ),
+        )
         for case in CASES
     ]
-    temp_dir = tempfile.mkdtemp(prefix="ayon_blender_container_data_")
     checks.append((
         "AudioLoader",
         lambda: check_audio(host, args.project, temp_dir),

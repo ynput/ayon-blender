@@ -3,7 +3,8 @@ import hashlib
 import importlib
 import os
 import traceback
-from typing import Dict, Iterable, List, Optional, Union
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional, Set, Union
 
 import addon_utils
 import bpy
@@ -757,6 +758,34 @@ def add_cache_file(path: str) -> bpy.types.CacheFile:
     new = list(after - before)
     assert len(new) == 1, f"A single CacheFile must be loaded, got: {new}"
     return new[-1]
+
+
+def normalize_path(path: str) -> str:
+    """Return the absolute path, also of a path relative to the blend file.
+    """
+    return str(Path(bpy.path.abspath(path)).resolve())
+
+
+def get_cache_file_paths(asset_group: bpy.types.Object) -> Set[str]:
+    """Return the normalized paths of the cache files the asset group reads.
+
+    These are the cache files of the mesh sequence cache modifiers and the
+    transform cache constraints of its children.
+    """
+    paths = set()
+    for obj in asset_group.children_recursive:
+        cache_users = [
+            *(modifier for modifier in obj.modifiers
+              if modifier.type == "MESH_SEQUENCE_CACHE"),
+            *(constraint for constraint in obj.constraints
+              if constraint.type == "TRANSFORM_CACHE"),
+        ]
+        paths.update(
+            normalize_path(cache_user.cache_file.filepath)
+            for cache_user in cache_users
+            if cache_user.cache_file
+        )
+    return paths
 
 
 def get_blender_version():

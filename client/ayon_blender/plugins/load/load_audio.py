@@ -7,7 +7,7 @@ from typing import Dict, List, Optional
 import bpy
 
 from ayon_core.pipeline import AYON_CONTAINER_ID
-from ayon_blender.api import plugin
+from ayon_blender.api import lib, plugin
 from ayon_blender.api.constants import AYON_PROPERTY
 from ayon_blender.api.pipeline import add_to_ayon_container
 
@@ -184,11 +184,18 @@ class AudioLoader(plugin.BlenderLoader):
         )
 
         metadata = asset_group.get(AYON_PROPERTY)
-        if metadata["representation"] == repre_entity["id"]:
+        old_audio = container["audio"]
+        old_strip = get_all_strips(
+            get_sequencer_scene().sequence_editor
+        ).get(old_audio)
+        if (
+            metadata["representation"] == repre_entity["id"]
+            and old_strip is not None
+            and lib.normalize_path(old_strip.sound.filepath)
+            == lib.normalize_path(str(libpath))
+        ):
             self.log.info("Library already loaded, not updating...")
             return
-
-        old_audio = container["audio"]
 
         # Blender needs the Sequence Editor in the current window, to be able
         # to update the audio. We take one of the areas in the window, save its

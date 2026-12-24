@@ -350,7 +350,10 @@ class CacheModelLoader(plugin.BlenderLoader):
         )
 
         metadata = asset_group.get(AYON_PROPERTY)
-        if metadata["representation"] == repre_entity["id"]:
+        new_path = lib.normalize_path(str(libpath))
+        if metadata["representation"] == repre_entity["id"] and all(
+            path == new_path for path in lib.get_cache_file_paths(asset_group)
+        ):
             self.log.info("Library already loaded, not updating...")
             return
 
