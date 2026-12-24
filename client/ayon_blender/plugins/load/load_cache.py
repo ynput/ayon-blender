@@ -258,12 +258,6 @@ class CacheModelLoader(plugin.BlenderLoader):
                             material_slot.material, group_name
                         )
 
-            if not obj.get(AYON_PROPERTY):
-                obj[AYON_PROPERTY] = {}
-
-            ayon_info = obj[AYON_PROPERTY]
-            ayon_info.update({"container_name": group_name})
-
         plugin.deselect_all()
 
         return objects
@@ -323,9 +317,7 @@ class CacheModelLoader(plugin.BlenderLoader):
             "representation": context["representation"]["id"],
             "project_name": context["project"]["name"],
             # Blender-specific metadata
-            "libpath": libpath,
             "asset_name": asset_name,
-            "objectName": group_name,
             "options": options or {}
         }
 
@@ -358,20 +350,10 @@ class CacheModelLoader(plugin.BlenderLoader):
         )
 
         metadata = asset_group.get(AYON_PROPERTY)
-        group_libpath = metadata["libpath"]
-
-        normalized_group_libpath = (
-            str(Path(bpy.path.abspath(group_libpath)).resolve())
-        )
-        normalized_libpath = (
-            str(Path(bpy.path.abspath(str(libpath))).resolve())
-        )
-        self.log.debug(
-            "normalized_group_libpath:\n  %s\nnormalized_libpath:\n  %s",
-            normalized_group_libpath,
-            normalized_libpath,
-        )
-        if normalized_group_libpath == normalized_libpath:
+        new_path = lib.normalize_path(str(libpath))
+        if metadata["representation"] == repre_entity["id"] and all(
+            path == new_path for path in lib.get_cache_file_paths(asset_group)
+        ):
             self.log.info("Library already loaded, not updating...")
             return
 
@@ -391,7 +373,6 @@ class CacheModelLoader(plugin.BlenderLoader):
             self._update_transform_cache_path(asset_group,
                                               libpath)
 
-        metadata["libpath"] = str(libpath)
         metadata["representation"] = repre_entity["id"]
         metadata["project_name"] = context["project"]["name"]
 

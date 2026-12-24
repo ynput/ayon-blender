@@ -227,7 +227,6 @@ class ExtractLayout(
             json_element["product_base_type"] = product_base_type
             json_element["instance_name"] = asset.name
             json_element["asset_name"] = metadata["asset_name"]
-            json_element["file_path"] = metadata["libpath"]
 
             json_element["transform"] = {
                 "translation": {

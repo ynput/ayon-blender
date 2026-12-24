@@ -7,7 +7,7 @@ from typing import Dict, List, Optional
 import bpy
 
 from ayon_core.pipeline import AYON_CONTAINER_ID
-from ayon_blender.api import plugin
+from ayon_blender.api import lib, plugin
 from ayon_blender.api.constants import AYON_PROPERTY
 from ayon_blender.api.pipeline import add_to_ayon_container
 
@@ -144,9 +144,7 @@ class AudioLoader(plugin.BlenderLoader):
             "namespace": namespace or '',
             "loader": str(self.__class__.__name__),
             "representation": context["representation"]["id"],
-            "libpath": libpath,
             "asset_name": asset_name,
-            "objectName": group_name,
             "audio": audio,
             "project_name": context["project"]["name"],
         }
@@ -186,24 +184,18 @@ class AudioLoader(plugin.BlenderLoader):
         )
 
         metadata = asset_group.get(AYON_PROPERTY)
-        group_libpath = metadata["libpath"]
-
-        normalized_group_libpath = (
-            str(Path(bpy.path.abspath(group_libpath)).resolve())
-        )
-        normalized_libpath = (
-            str(Path(bpy.path.abspath(str(libpath))).resolve())
-        )
-        self.log.debug(
-            "normalized_group_libpath:\n  %s\nnormalized_libpath:\n  %s",
-            normalized_group_libpath,
-            normalized_libpath,
-        )
-        if normalized_group_libpath == normalized_libpath:
+        old_audio = container["audio"]
+        old_strip = get_all_strips(
+            get_sequencer_scene().sequence_editor
+        ).get(old_audio)
+        if (
+            metadata["representation"] == repre_entity["id"]
+            and old_strip is not None
+            and lib.normalize_path(old_strip.sound.filepath)
+            == lib.normalize_path(str(libpath))
+        ):
             self.log.info("Library already loaded, not updating...")
             return
-
-        old_audio = container["audio"]
 
         # Blender needs the Sequence Editor in the current window, to be able
         # to update the audio. We take one of the areas in the window, save its
@@ -240,7 +232,6 @@ class AudioLoader(plugin.BlenderLoader):
 
         window_manager.windows[-1].screen.areas[0].type = old_type
 
-        metadata["libpath"] = str(libpath)
         metadata["representation"] = repre_entity["id"]
         metadata["audio"] = new_audio
         metadata["project_name"] = context["project"]["name"]
