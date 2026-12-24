@@ -1,8 +1,19 @@
-import bpy
+from __future__ import annotations
+
 import os
-from typing import Dict, List, Optional
+from typing import Optional
+
+import bpy
+
 from ayon_core.lib import BoolDef
+from ayon_core.pipeline.load import (
+    ContainerItem,
+    LoadItem,
+    LoadItemResult,
+    RepresentationContext,
+)
 from ayon_blender.api import plugin
+from ayon_blender.api.constants import AYON_PROPERTY
 
 from ayon_blender.api.plugin_load import (
     add_override,
@@ -19,40 +30,27 @@ from ayon_blender.api.pipeline import (
 )
 
 
-class BlendLinkLoader(plugin.BlenderLoader):
+class BlendLinkLoader(plugin.BlenderLoadPlugin):
     """Link assets from a .blend file."""
 
     product_base_types = {
         "model", "camera", "rig",
         "layout", "animation", "workfile"
     }
-    product_types = product_base_types
     representations = {"*"}
     extensions = {"blend"}
 
     label = "Link Blend Hierarchy"
-    icon = "code-fork"
-    color = "orange"
 
-    def process_asset(
-        self,
-        context: dict,
-        name: str,
-        namespace: Optional[str] = None,
-        options: Optional[Dict] = None,
-    ) -> Optional[List]:
-        filepath = self.filepath_from_context(context)
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
+        context = item.context
+        options = item.options
+        filepath = self.get_filepath(context)
 
         # Load a single Collection from the .blend file
         # TODO: Disallow loading same collection?
-        folder_name = context["folder"]["name"]
-        product_name = context["product"]["name"]
-
-        unique_number = plugin.get_unique_number(folder_name, product_name)
-        group_name = plugin.prepare_scene_name(
-            folder_name, product_name, unique_number
-        )
-        namespace = namespace or f"{folder_name}_{unique_number}"
+        name = context.product_name
+        namespace, group_name = self.get_container_names(item)
         data = {
             "context": context,
             "name": name,
@@ -62,7 +60,6 @@ class BlendLinkLoader(plugin.BlenderLoader):
             "options": options
         }
         loaded_collection = self.get_loaded_collection(**data)
-        options = options or dict()
         if options.get("addOverride", False):
             local_copy = add_override(loaded_collection)
             if local_copy:
@@ -72,36 +69,92 @@ class BlendLinkLoader(plugin.BlenderLoader):
             name=name,
             namespace=namespace,
             nodes=[loaded_collection],
-            context=context,
-            loader=self.__class__.__name__,
+            context=context.to_legacy_dict(),
+            loader=self.identifier,
         )
 
-        return container_collection
+        return [self.container_from_node(container_collection)]
 
-    def exec_update(self, container: Dict, context: Dict):
-        """Update the loaded asset. """
-        repre = context["representation"]
-        collection = container["node"]
-        if collection.children:
-            library = self._get_library_from_collection(collection.children[0])
-            filepath = self.filepath_from_context(context)
-            filename = os.path.basename(filepath)
-            if library:
-                library.name = filename
-                library.filepath = filepath
+    def update(
+        self, items: list[tuple[ContainerItem, RepresentationContext]]
+    ) -> list[LoadItemResult]:
+        """Update the loaded assets.
+
+        Containers linking the same file share its library, each library
+            is reloaded once.
+        """
+        results = []
+        indexes_by_library = {}
+        for index, item in enumerate(items):
+            container, context = item
+            try:
+                collection = container.transient_data["node"]
+                library = None
+                if collection.children:
+                    library = self._get_library_from_collection(
+                        collection.children[0]
+                    )
+                if library:
+                    filepath = self.filepath_from_context(context)
+                    library.name = os.path.basename(filepath)
+                    library.filepath = filepath
+                    indexes_by_library.setdefault(library, []).append(index)
+            except Exception as exc:
+                self.log.warning("Update failed", exc_info=True)
+                results.append(LoadItemResult.from_exception(item, exc))
+                continue
+            results.append(LoadItemResult(item, [container]))
+
+        for library, indexes in indexes_by_library.items():
+            try:
                 library.reload()
+            except Exception as exc:
+                self.log.warning("Update failed", exc_info=True)
+                for index in indexes:
+                    results[index] = LoadItemResult.from_exception(
+                        items[index], exc
+                    )
         # refresh UI
         bpy.context.view_layer.update()
 
         # Update container metadata
-        metadata_update(
-            collection, {"representation": str(repre["id"])}
-        )
+        for (container, context), result in zip(items, results):
+            if result.success:
+                metadata_update(
+                    container.transient_data["node"],
+                    {"representation": context.representation_id}
+                )
+        return results
 
-    def exec_remove(self, container: Dict) -> bool:
-        """Remove existing container from the Blender scene."""
-        collection = container["node"]
-        target_name = f"{container['namespace']}_{container['name']}"
+    def remove(
+        self, containers: list[ContainerItem]
+    ) -> list[LoadItemResult]:
+        """Remove existing containers from the Blender scene."""
+        libraries = set()
+
+        def _get_datablocks(container):
+            datablocks, library = self._get_remove_datablocks(container)
+            if library:
+                libraries.add(library)
+            return datablocks
+
+        results = self.remove_datablocks_batch(containers, _get_datablocks)
+
+        # Several assets can be loaded from the same .blend file, so only unload
+        # the library when no other container still uses it. Otherwise the other
+        # loaded assets would lose their data as well.
+        for library in libraries:
+            if library.users <= 1:
+                bpy.data.libraries.remove(library)
+        return results
+
+    def _get_remove_datablocks(
+        self, container: ContainerItem
+    ) -> tuple[set, Optional[bpy.types.Library]]:
+        """Datablocks to remove for a container, and its library."""
+        collection = container.transient_data["node"]
+        metadata = collection[AYON_PROPERTY]
+        target_name = f"{metadata['namespace']}_{metadata['name']}"
         # Remove the container collection
         datablocks = {collection}
         # The container's data is nested (container -> local container or
@@ -130,16 +183,7 @@ class BlendLinkLoader(plugin.BlenderLoader):
         if target_object:
             datablocks.add(target_object)
 
-        bpy.data.batch_remove(datablocks)
-
-        # Several assets can be loaded from the same .blend file, so only unload
-        # the library when no other container still uses it. Otherwise the other
-        # loaded assets would lose their data as well.
-        if library and library.users <= 1:
-            bpy.data.libraries.remove(library)
-
-
-        return True
+        return datablocks, library
 
     def _get_library_from_collection(
             self, collection: bpy.types.Collection
@@ -170,7 +214,7 @@ class BlendLinkLoader(plugin.BlenderLoader):
         container_name = get_container_name(
             kwargs.get("name"),
             kwargs.get("namespace"),
-            kwargs.get("context"),
+            kwargs.get("context").to_legacy_dict(),
             suffix="CON"
         )
         loaded_collection = bpy.data.collections.get(container_name)
@@ -202,34 +246,34 @@ class BlendLinkLoaderFlat(BlendLinkLoader):
     """Link assets from a .blend file as flat Object."""
 
     product_base_types = {"blendScene"}
-    product_types = product_base_types
     label = "Link Blend (Flat)"
 
     instance_collections = False
     instance_object_data = False
 
-    options = [
-        BoolDef(
-            "addOverride",
-            label="Add Override",
-            default=False,
-            tooltip="Add a library override for the loaded asset.",
-        ),
-        BoolDef(
-            "instance_collections",
-            label="Instances Collection",
-            default=False,
-            tooltip=("Create instances for collections, "
-                     "rather than adding them directly to the scene."),
-        ),
-        BoolDef(
-            "instance_object_data",
-            label="Instance Object Data",
-            default=False,
-            tooltip=("Create instances for object data which "
-                     "are not referenced by any objects"),
-        )
-    ]
+    def get_options(self, contexts):
+        return [
+            BoolDef(
+                "addOverride",
+                label="Add Override",
+                default=False,
+                tooltip="Add a library override for the loaded asset.",
+            ),
+            BoolDef(
+                "instance_collections",
+                label="Instances Collection",
+                default=self.instance_collections,
+                tooltip=("Create instances for collections, "
+                         "rather than adding them directly to the scene."),
+            ),
+            BoolDef(
+                "instance_object_data",
+                label="Instance Object Data",
+                default=self.instance_object_data,
+                tooltip=("Create instances for object data which "
+                         "are not referenced by any objects"),
+            )
+        ]
 
     def get_loaded_collection(self, **kwargs) -> bpy.types.Collection:
         filepath = kwargs.get("filepath")

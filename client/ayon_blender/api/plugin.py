@@ -1,9 +1,12 @@
 """Shared functionality for pipeline plugins for Blender."""
+from __future__ import annotations
 
+import collections
 import contextlib
 import itertools
+import os
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
 import pyblish.api
 import bpy
@@ -15,6 +18,15 @@ from ayon_core.pipeline import (
     AYON_INSTANCE_ID,
     AVALON_INSTANCE_ID,
 )
+from ayon_core.pipeline.create import CreateContext
+from ayon_core.pipeline.load import (
+    ContainerItem,
+    LoadError,
+    LoadItem,
+    LoadItemResult,
+    LoadPlugin,
+    RepresentationContext,
+)
 from ayon_core.pipeline.publish import Extractor
 from ayon_core.lib import BoolDef
 
@@ -22,6 +34,8 @@ from .pipeline import (
     get_ayon_property,
     convert_avalon_instances,
     get_ayon_container,
+    ls,
+    parse_container,
 )
 from .constants import (
     AYON_INSTANCES,
@@ -773,3 +787,177 @@ class BlenderLoader(LoaderPlugin):
     def switch(self, container, context):
         # Support switch in scene inventory
         self.update(container, context)
+
+
+class BlenderLoadPlugin(LoadPlugin):
+    """Base class for Blender load plugins.
+
+    A container is a node with AYON container metadata, identified by its
+        name. The scene is listed once for all plugins, see
+        'collect_containers'. Each operation is one undo step, see
+        'operation_scope'.
+    """
+    skip_discovery = True
+    settings_category = "blender"
+    icon = {"type": "awesome-font", "name": "code-fork", "color": "orange"}
+
+    @contextlib.contextmanager
+    def operation_scope(self, operation: str):
+        """Make each load operation one undo step, named after it.
+
+        Python changes to the scene are not undo steps by themselves, they
+            would be undone together with the next step of the user.
+            'undo_push' needs a window, which e.g. a timer that opened a
+            file has no longer in its context. A failed push is logged, it
+            must not fail the finished operation.
+        """
+        try:
+            yield
+        finally:
+            message = f"AYON {operation}"
+            override = {}
+            windows = bpy.context.window_manager.windows
+            if bpy.context.window is None and windows:
+                override["window"] = windows[0]
+            try:
+                with bpy.context.temp_override(**override):
+                    bpy.ops.ed.undo_push(message=message)
+            except RuntimeError:
+                self.log.warning(
+                    "Failed to push undo step '%s'", message, exc_info=True
+                )
+
+    def get_filepath(self, context: RepresentationContext) -> str:
+        """Path of the representation, which must exist."""
+        path = self.filepath_from_context(context)
+        if not os.path.exists(path):
+            raise LoadError(f"{path} doesn't exist.")
+        return path
+
+    def get_container_names(self, item: LoadItem) -> tuple[str, str]:
+        """Namespace and group name of a new container.
+
+        The group name is unique among the containers in the scene, so is
+            the namespace unless the 'namespace' option asks for one, e.g. a
+            layout naming its elements.
+
+        Returns:
+            tuple[str, str]: Namespace and group name.
+
+        """
+        context = item.context
+        folder_name = context.folder_entity["name"]
+        product_name = context.product_name
+        unique_number = get_unique_number(folder_name, product_name)
+        namespace = (
+            item.options.get("namespace") or f"{folder_name}_{unique_number}"
+        )
+        group_name = prepare_scene_name(
+            folder_name, product_name, unique_number
+        )
+        return namespace, group_name
+
+    def get_create_context(self) -> CreateContext:
+        """CreateContext shared by the plugins of the current operation.
+
+        Creating one discovers all creators and publish plugins, so it is
+            created once per operation, e.g. for animation instances of
+            rigs.
+        """
+        data = self.load_context.operation_shared_data
+        create_context = data.get("create_context")
+        if create_context is None:
+            create_context = CreateContext(self.load_context.host)
+            data["create_context"] = create_context
+        return create_context
+
+    def collect_containers(self) -> list[ContainerItem]:
+        return [
+            self.container_from_record(record)
+            for record in self.get_container_records()
+        ]
+
+    def get_container_records(self) -> list[dict[str, Any]]:
+        """'ls()' records of the containers of this plugin.
+
+        The scene is listed once per collection for all plugins.
+        """
+        data = self.load_context.collection_shared_data
+        records_by_loader = data.get("blender_containers")
+        if records_by_loader is None:
+            records_by_loader = collections.defaultdict(list)
+            for record in ls():
+                records_by_loader[record.get("loader")].append(record)
+            data["blender_containers"] = records_by_loader
+        return records_by_loader.get(self.identifier, [])
+
+    def container_from_record(
+        self,
+        record: dict[str, Any],
+        scene_identifier: Optional[str] = None,
+    ) -> ContainerItem:
+        """Container of an 'ls()' record.
+
+        The node is kept as 'node', the record as 'host_record' for
+            inventory actions.
+
+        Args:
+            record (dict[str, Any]): Record of the container's node.
+            scene_identifier (Optional[str]): Identifier, when the node's
+                name is not unique in the scene.
+
+        Returns:
+            ContainerItem: Container of the node.
+
+        """
+        return ContainerItem(
+            load_plugin_identifier=self.identifier,
+            scene_identifier=scene_identifier or record["objectName"],
+            project_name=(
+                record.get("project_name")
+                or self.load_context.get_project_name()
+            ),
+            representation_id=record["representation"],
+            label=record["objectName"],
+            namespace=record["namespace"],
+            version_locked=bool(record.get("version_locked")),
+            transient_data={"node": record["node"], "host_record": record},
+        )
+
+    def container_from_node(self, node) -> ContainerItem:
+        """Container of a node with container metadata."""
+        return self.container_from_record(parse_container(node))
+
+    def remove_datablocks_batch(
+        self,
+        containers: list[ContainerItem],
+        get_datablocks: Callable[[ContainerItem], Iterable[bpy.types.ID]],
+    ) -> list[LoadItemResult]:
+        """Remove the datablocks of containers at once.
+
+        Blender scans the whole file to clear the usages of removed
+            datablocks, once for each 'bpy.data.batch_remove' call.
+
+        Args:
+            containers (list[ContainerItem]): Containers to remove.
+            get_datablocks (Callable): Datablocks to remove for a container.
+
+        Returns:
+            list[LoadItemResult]: Result per container.
+
+        """
+        results = []
+        datablocks = set()
+        for container in containers:
+            try:
+                datablocks.update(get_datablocks(container))
+            except Exception as exc:
+                self.log.warning("Remove failed", exc_info=True)
+                results.append(LoadItemResult.from_exception(container, exc))
+                continue
+            results.append(LoadItemResult(container))
+
+        datablocks.discard(None)
+        if datablocks:
+            bpy.data.batch_remove(datablocks)
+        return results

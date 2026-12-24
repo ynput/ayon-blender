@@ -1,41 +1,45 @@
 """Load a model asset in Blender."""
+from __future__ import annotations
+
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 from ayon_core.lib import BoolDef
-from ayon_core.pipeline.load import LoadError
+from ayon_core.pipeline.load import (
+    ContainerItem,
+    LoadError,
+    LoadItem,
+    RepresentationContext,
+)
 from ayon_blender.api import plugin
 from ayon_blender.api.pipeline import (
     containerise_existing,
     metadata_update,
-    ls,
 )
 from ayon_blender.api.constants import AYON_PROPERTY
 
 import bpy
 
 
-class BlendLookLoader(plugin.BlenderLoader):
+class BlendLookLoader(plugin.BlenderLoadPlugin):
     """Load material datablock from a .blend file."""
 
     product_base_types = {"look"}
-    product_types = product_base_types
     representations = {"*"}
     extensions = {"blend"}
 
     label = "Load Look"
-    icon = "code-fork"
-    color = "orange"
 
-    options = [
-        BoolDef(
-            "use_fake_user",
-            label="Use Fake User",
-            default=True,
-            tooltip="Set the fake user for the loaded asset.",
-        )
-    ]
+    def get_options(self, contexts):
+        return [
+            BoolDef(
+                "use_fake_user",
+                label="Use Fake User",
+                default=True,
+                tooltip="Set the fake user for the loaded asset.",
+            )
+        ]
 
     def get_existing_library(self, libpath: str) -> Optional[bpy.types.Library]:
         """Get the existing library if it's already loaded."""
@@ -44,40 +48,43 @@ class BlendLookLoader(plugin.BlenderLoader):
                 return library
         return None
 
-    def _is_containerized(self, library: str) -> bool:
-        """Check if there is an existing container for the given library path."""
-        for container in ls():
-            if container.get("loader") != self.__class__.__name__:
-                # Only consider containers of this particular loader
+    def _get_library_container(
+        self, library: bpy.types.Library, exclude: ContainerItem
+    ) -> Optional[ContainerItem]:
+        """Get another container of this plugin with the given library."""
+        for container in self.load_context.get_containers().values():
+            if (
+                container.load_plugin_identifier != self.identifier
+                or container.id == exclude.id
+            ):
                 continue
-            if container.get("library") != library:
+            # Read the library from the scene, updates of this operation
+            #   may have changed it
+            try:
+                metadata = container.transient_data["node"].get(AYON_PROPERTY)
+            except ReferenceError:
+                # Removed in this operation
                 continue
-            return True
-        return False
+            if metadata and metadata.get("library") == library:
+                return container
+        return None
 
-    def process_asset(
-        self, context: dict, name: str, namespace: Optional[str] = None,
-        options: Optional[Dict] = None
-    ) -> Optional[List]:
-        """
-        Arguments:
-            name: Use pre-defined name
-            namespace: Use pre-defined namespace
-            context: Full parenthood of representation to load
-            options: Additional settings dictionary
-        """
-        libpath = self.filepath_from_context(context)
-        folder_name = context["folder"]["name"]
-        product_name = context["product"]["name"]
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
+        context = item.context
+        options = item.options
+        libpath = self.get_filepath(context)
+        folder_name = context.folder_entity["name"]
+        product_name = context.product_name
         lib_container = plugin.prepare_scene_name(folder_name, product_name)
+        namespace, _ = self.get_container_names(item)
 
         container = bpy.data.collections.new(lib_container)
         containerise_existing(
             container,
-            name,
+            product_name,
             namespace,
-            context,
-            self.__class__.__name__,
+            context.to_legacy_dict(),
+            self.identifier,
         )
 
         container_metadata = container.get(AYON_PROPERTY)
@@ -103,20 +110,24 @@ class BlendLookLoader(plugin.BlenderLoader):
         )
         metadata_update(container, container_metadata)
         bpy.ops.object.select_all(action='DESELECT')
-        self[:] = [materials]
 
-        return container
+        return [self.container_from_node(container)]
 
-    def update(self, container: Dict, context: Dict):
+    def _update_container(
+        self, container: ContainerItem, context: RepresentationContext
+    ) -> Optional[list[ContainerItem]]:
         """Update the loaded material datalock.
 
         Args:
-            container (Dict): The container to update.
-            context (Dict): The context of the update.
+            container (ContainerItem): The container to update.
+            context (RepresentationContext): The context of the update.
+
+        Returns:
+            Optional[list[ContainerItem]]: The container the updated one
+                merged into, None when it was updated in place.
         """
-        repre_entity = context["representation"]
-        collection = container["node"]
-        library = container["library"]
+        collection = container.transient_data["node"]
+        library = collection[AYON_PROPERTY]["library"]
         libpath = self.filepath_from_context(context)
         existing_library = self.get_existing_library(libpath)
 
@@ -134,7 +145,10 @@ class BlendLookLoader(plugin.BlenderLoader):
 
         new_metadata: dict[str, Any] = {}
         if existing_library and not is_same_library:
-            if self._is_containerized(existing_library):
+            existing_container = self._get_library_container(
+                existing_library, container
+            )
+            if existing_container is not None:
                 # This library has now merged into the existing library
                 # and with that all its users have been remapped.
                 # Essentially containers would have merged.
@@ -142,8 +156,8 @@ class BlendLookLoader(plugin.BlenderLoader):
                     "Library already exists."
                     " Merging container with existing containerized library."
                 )
-                self.remove(container)
-                return
+                self._remove_container(container)
+                return [existing_container]
             else:
                 # Update current container to point to the
                 # existing library
@@ -153,35 +167,26 @@ class BlendLookLoader(plugin.BlenderLoader):
                 )
                 new_metadata["library"] = existing_library
 
-        new_metadata["representation"] = repre_entity["id"]
+        new_metadata["representation"] = context.representation_id
         metadata_update(collection, new_metadata)
 
-    def remove(self, container: Dict) -> bool:
+    def _remove_container(self, container: ContainerItem) -> None:
         """Remove an existing container from a Blender scene.
-
-        Arguments:
-            container (ayon:container-1.0): Container to remove,
-                from `host.ls()`.
-
-        Returns:
-            bool: Whether the container was deleted.
 
         Warning:
             No nested collections are supported at the moment!
         """
 
         collection = bpy.data.collections.get(
-            container["objectName"]
+            container.scene_identifier
         )
         if not collection:
-            return False
+            return
 
-        library = container["library"]
+        library = collection[AYON_PROPERTY]["library"]
         # if library users is more than 1, it means
         # that there are other materials or images
         if library and library.users <= 1:
             bpy.data.libraries.remove(library)
 
         bpy.data.collections.remove(collection)
-
-        return True

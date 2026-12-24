@@ -1,31 +1,35 @@
-from typing import Dict, List, Optional
+from __future__ import annotations
 
-from qtpy import QtWidgets
+from typing import Any, Optional
+
 import bpy
 
-from ayon_core.tools.utils import host_tools
 from ayon_core.lib import EnumDef
-from ayon_blender.api import plugin, lib
 from ayon_core.pipeline import AYON_CONTAINER_ID
+from ayon_core.pipeline.load import (
+    ContainerItem,
+    LoadError,
+    LoadItem,
+    LoadItemResult,
+    RepresentationContext,
+)
+from ayon_blender.api import plugin, lib
+from ayon_blender.api.pipeline import parse_container
 
 
-class LoadImageShaderEditor(plugin.BlenderLoader):
+class LoadImageShaderEditor(plugin.BlenderLoadPlugin):
     """Load a product to the Shader Editor for selected mesh in Blender."""
 
     product_base_types = {"render", "image", "plate", "texture"}
-    product_types = product_base_types
     representations = {"*"}
 
     label = "Load to Shader Editor"
-    icon = "code-fork"
-    color = "orange"
 
     CREATE_NEW = "create_new"
 
-    @classmethod
-    def get_options(cls, contexts):
+    def get_options(self, contexts):
 
-        selected_object = cls.get_selected_object()
+        selected_object = self.get_selected_object()
         if not selected_object:
             return []
 
@@ -40,7 +44,7 @@ class LoadImageShaderEditor(plugin.BlenderLoader):
             for i, material in slot_materials
         ]
         items.append(
-            {"value": cls.CREATE_NEW, "label": "New Material"}
+            {"value": self.CREATE_NEW, "label": "New Material"}
         )
         return [
             EnumDef(
@@ -58,17 +62,31 @@ class LoadImageShaderEditor(plugin.BlenderLoader):
             if obj.type in {'MESH', 'SURFACE'}:
                 return obj
 
-    def process_asset(
-            self, context: dict, name: str, namespace: Optional[str] = None,
-            options: Optional[Dict] = None
-    ) -> Optional[List]:
+    def load(self, items: list[LoadItem]) -> list[LoadItemResult]:
+        """Load images into materials of the selected object.
+
+        Images loaded together into a new material share one new material.
         """
-        Arguments:
-            name: Use pre-defined name
-            namespace: Use pre-defined namespace
-            context: Full parenthood of representation to load
-            options: Additional settings dictionary
-        """
+        new_material_slots: dict[str, int] = {}
+        results = []
+        for item in items:
+            try:
+                containers = self._load(item, new_material_slots)
+            except Exception as exc:
+                self.log.warning("Load failed", exc_info=True)
+                results.append(LoadItemResult.from_exception(item, exc))
+                continue
+            results.append(LoadItemResult(item, containers))
+        return results
+
+    def _load(
+        self,
+        item: LoadItem,
+        new_material_slots: dict[str, int],
+    ) -> list[ContainerItem]:
+        context = item.context
+        path = self.get_filepath(context)
+        namespace, _ = self.get_container_names(item)
 
         # In the current objects selection, I get the first one that is a
         # MESH or a SURFACE.
@@ -77,18 +95,15 @@ class LoadImageShaderEditor(plugin.BlenderLoader):
         #  So we may want to investigate different approaches to this.
         cur_obj = self.get_selected_object()
         if cur_obj is None:
-            self.log.info(
-                "Load in Shader Editor: The process (image load) was "
-                "cancelled, because no object (mesh or surface) was selected "
-                "in Blender.")
-            self.display_warning(
-                "You did not select any object in Blender.\n"
-                "So this process is cancelled.")
-            return []
+            raise LoadError(
+                "No mesh or surface object is selected in Blender."
+            )
 
         # If the currently selected object has one or more materials, let's use
         # the first one. If it has no material, let's create a new one.
-        material_slot = options.get("material_slot")
+        material_slot = item.options.get("material_slot")
+        if material_slot == self.CREATE_NEW:
+            material_slot = new_material_slots.get(cur_obj.name, material_slot)
         if material_slot is None:
             # Get first slot with a material
             material_slot = next(
@@ -114,9 +129,7 @@ class LoadImageShaderEditor(plugin.BlenderLoader):
                 material_slot = len(materials) - 1
             else:
                 materials[material_slot] = current_material
-            # The loader tool passes the same options dict to every product
-            # loaded in one go, so the next products load into this material
-            options["material_slot"] = material_slot
+            new_material_slots[cur_obj.name] = material_slot
         else:
             current_material = cur_obj.data.materials[material_slot]
 
@@ -132,7 +145,6 @@ class LoadImageShaderEditor(plugin.BlenderLoader):
         image_texture_node = nodes.new(type='ShaderNodeTexImage')
 
         # Load the image in data and assign it safely
-        path = self.filepath_from_context(context)
         image = bpy.data.images.load(path, check_existing=True)
         image_texture_node.image = image
         self.set_colorspace(context, image_texture_node)
@@ -140,19 +152,48 @@ class LoadImageShaderEditor(plugin.BlenderLoader):
         data = {
             "schema": "ayon:container-3.0",
             "id": AYON_CONTAINER_ID,
-            "name": name,
-            "namespace": namespace or '',
-            "loader": str(self.__class__.__name__),
-            "representation": context["representation"]["id"],
+            "name": context.product_name,
+            "namespace": namespace,
+            "loader": self.identifier,
+            "representation": context.representation_id,
         }
         lib.imprint(image_texture_node, data)
 
-        return [image_texture_node]
+        return [self.container_from_shader_node(
+            current_material, parse_container(image_texture_node)
+        )]
 
-    def exec_remove(self, container: Dict) -> bool:
+    def collect_containers(self) -> list[ContainerItem]:
+        materials = {
+            material.node_tree: material
+            for material in bpy.data.materials
+            if material.node_tree
+        }
+        return [
+            self.container_from_shader_node(
+                materials[record["node"].id_data], record
+            )
+            for record in self.get_container_records()
+        ]
+
+    def container_from_shader_node(
+        self, material: bpy.types.Material, record: dict[str, Any]
+    ) -> ContainerItem:
+        """Container of an image node of a material.
+
+        Node names are unique per node tree only, so the material name is
+            part of its scene identifier.
+        """
+        return self.container_from_record(
+            record, scene_identifier=f"{material.name}/{record['node'].name}"
+        )
+
+    def _remove_container(self, container: ContainerItem) -> None:
         """Remove the Image Texture node."""
 
-        image_texture_node: bpy.types.ShaderNodeTexImage = container["node"]
+        image_texture_node: bpy.types.ShaderNodeTexImage = (
+            container.transient_data["node"]
+        )
         image: Optional[bpy.types.Image] = image_texture_node.image
 
         # Delete the node
@@ -161,13 +202,15 @@ class LoadImageShaderEditor(plugin.BlenderLoader):
         # Delete the image if it remains unused
         self.remove_image_if_unused(image)
 
-        return True
-
-    def exec_update(self, container: Dict, context: Dict):
+    def _update_container(
+        self, container: ContainerItem, context: RepresentationContext
+    ) -> None:
         """Update the Image Texture node to new context version."""
 
         path = self.filepath_from_context(context)
-        image_texture_node: bpy.types.ShaderNodeTexImage = container["node"]
+        image_texture_node: bpy.types.ShaderNodeTexImage = (
+            container.transient_data["node"]
+        )
 
         old_image: Optional[bpy.types.Image] = image_texture_node.image
 
@@ -178,12 +221,12 @@ class LoadImageShaderEditor(plugin.BlenderLoader):
 
         # Update representation id
         lib.imprint(image_texture_node, {
-            "representation": context["representation"]["id"]
+            "representation": context.representation_id
         })
 
     def set_colorspace(
             self,
-            context: dict,
+            context: RepresentationContext,
             image_texture_node: bpy.types.ShaderNodeTexImage
     ):
         """
@@ -191,7 +234,7 @@ class LoadImageShaderEditor(plugin.BlenderLoader):
         """
 
         image = image_texture_node.image
-        representation: dict = context["representation"]
+        representation: dict = context.representation_entity
 
         colorspace_data = representation.get("data", {}).get(
             "colorspaceData", {})
@@ -210,13 +253,3 @@ class LoadImageShaderEditor(plugin.BlenderLoader):
         if image and not image.users:
             self.log.debug("Removing unused image: %s", image.name)
             bpy.data.images.remove(image)
-
-    def display_warning(self, message):
-        loader_gui_window = host_tools.get_tool_by_name("loader")
-
-        QtWidgets.QMessageBox.warning(
-            loader_gui_window,
-            "Warning",
-            message,
-            buttons=QtWidgets.QMessageBox.Ok,
-            defaultButton=QtWidgets.QMessageBox.Ok)

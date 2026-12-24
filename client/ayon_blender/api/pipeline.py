@@ -17,11 +17,9 @@ from ayon_core.host import (
     ILoadHost
 )
 from ayon_core.pipeline import (
-    register_loader_plugin_path,
     register_creator_plugin_path,
     register_inventory_action_path,
     register_workfile_build_plugin_path,
-    deregister_loader_plugin_path,
     deregister_creator_plugin_path,
     deregister_workfile_build_plugin_path,
     deregister_inventory_action_path,
@@ -31,6 +29,10 @@ from ayon_core.pipeline import (
 )
 from ayon_core.pipeline.context_tools import (
     get_current_task_entity
+)
+from ayon_core.pipeline.load import (
+    deregister_load_plugin_path,
+    register_load_plugin_path,
 )
 from ayon_core.lib import (
     Logger,
@@ -239,7 +241,7 @@ def install():
     pyblish.api.register_host("blender")
     pyblish.api.register_plugin_path(str(PUBLISH_PATH))
 
-    register_loader_plugin_path(str(LOAD_PATH))
+    register_load_plugin_path(str(LOAD_PATH))
     register_creator_plugin_path(str(CREATE_PATH))
     register_inventory_action_path(str(INVENTORY_ACTION_PATH))
     register_workfile_build_plugin_path(str(WORKFILE_BUILD_PATH))
@@ -271,7 +273,7 @@ def uninstall():
     pyblish.api.deregister_host("blender")
     pyblish.api.deregister_plugin_path(str(PUBLISH_PATH))
 
-    deregister_loader_plugin_path(str(LOAD_PATH))
+    deregister_load_plugin_path(str(LOAD_PATH))
     deregister_creator_plugin_path(str(CREATE_PATH))
     deregister_inventory_action_path(str(INVENTORY_ACTION_PATH))
     deregister_workfile_build_plugin_path(str(WORKFILE_BUILD_PATH))
