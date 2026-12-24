@@ -1,12 +1,22 @@
 """Load an asset in Blender from an Alembic file."""
 
+import os
 from pathlib import Path
 from typing import Dict, List, Optional, Union
 
 import bpy
 
 from ayon_core.lib import BoolDef
-from ayon_core.pipeline import AYON_CONTAINER_ID
+from ayon_core.pipeline import (
+    AYON_CONTAINER_ID,
+    get_current_host_name,
+)
+from ayon_core.pipeline.colorspace import (
+    get_colorspace_name_from_filepath,
+    get_imageio_config_preset,
+    get_imageio_file_rules,
+)
+from ayon_core.settings import get_project_settings
 
 from ayon_blender.api.constants import (
     AYON_PROPERTY,
@@ -206,7 +216,14 @@ class CacheModelLoader(plugin.BlenderLoader):
             datablocks.add(asset_group)
         bpy.data.batch_remove(datablocks)
 
-    def _process(self, libpath, asset_group, group_name, options: Dict):
+    def _process(
+        self,
+        libpath,
+        asset_group,
+        group_name,
+        options: Dict,
+        context: Dict,
+    ):
         if options is None:
             options = {}
 
@@ -214,8 +231,11 @@ class CacheModelLoader(plugin.BlenderLoader):
 
         relative = bpy.context.preferences.filepaths.use_relative_paths
 
-        if any(libpath.lower().endswith(ext)
-               for ext in [".usd", ".usda", ".usdc", ".usdz"]):
+        is_usd = any(
+            libpath.lower().endswith(ext)
+            for ext in [".usd", ".usda", ".usdc", ".usdz"]
+        )
+        if is_usd:
             # USD
             bpy.ops.wm.usd_import(
                 filepath=libpath,
@@ -237,6 +257,8 @@ class CacheModelLoader(plugin.BlenderLoader):
             )
 
         objects = lib.get_selection()
+        if is_usd:
+            self._set_usd_image_colorspaces(objects, libpath, context)
 
         for obj in objects:
             # reparent top object to asset_group
@@ -267,6 +289,144 @@ class CacheModelLoader(plugin.BlenderLoader):
         plugin.deselect_all()
 
         return objects
+
+    def _get_usd_texture_colorspaces(self, libpath: str) -> Dict[str, str]:
+        """Read per-texture colorspaces authored with USD ColorSpaceAPI.
+
+        Returns an empty dict if `pxr` or `Usd.ColorSpaceAPI` is unavailable
+        or if the stage cannot be opened.
+        """
+        try:
+            from pxr import Usd
+        except ImportError:
+            self.log.debug(
+                "pxr is not available; falling back to ImageIO colorspace "
+                "rules for USD textures."
+            )
+            return {}
+
+        if not hasattr(Usd, "ColorSpaceAPI"):
+            self.log.debug(
+                "Usd.ColorSpaceAPI is not available in this OpenUSD build; "
+                "falling back to ImageIO colorspace rules."
+            )
+            return {}
+
+        stage = Usd.Stage.Open(libpath)
+        if not stage:
+            self.log.debug("Unable to open USD stage: %s", libpath)
+            return {}
+
+        texture_colorspaces: Dict[str, str] = {}
+        for prim in stage.Traverse():
+            file_attr = prim.GetAttribute("inputs:file")
+            if not file_attr:
+                continue
+            asset_path = file_attr.Get()
+            if not asset_path:
+                continue
+            path_str = asset_path.resolvedPath or asset_path.path
+            if not path_str:
+                continue
+
+            colorspace = file_attr.GetColorSpace()
+            if not colorspace and prim.HasAPI(Usd.ColorSpaceAPI):
+                cs_attr = Usd.ColorSpaceAPI(prim).GetColorSpaceNameAttr()
+                if cs_attr:
+                    colorspace = cs_attr.Get()
+            if not colorspace:
+                continue
+
+            filename = os.path.basename(path_str)
+            texture_colorspaces[filename] = str(colorspace)
+
+        return texture_colorspaces
+
+    def _set_usd_image_colorspaces(
+        self, objects: List[bpy.types.Object], libpath: str, context: Dict
+    ):
+        """Apply texture colorspaces to images imported from a USD file.
+
+        Uses colorspaces authored via USD `ColorSpaceAPI` when present, and
+        falls back to AYON ImageIO file rules otherwise.
+        """
+        usd_colorspaces = self._get_usd_texture_colorspaces(libpath)
+
+        images = set()
+        for obj in objects:
+            for material_slot in obj.material_slots:
+                material = material_slot.material
+                if not (material and material.use_nodes and material.node_tree):
+                    continue
+                images.update(lib.iter_images_in_node_tree(material.node_tree))
+
+        for image in images:
+            if not image.filepath or not hasattr(image, "colorspace_settings"):
+                continue
+            resolved_path = bpy.path.abspath(image.filepath)
+            usd_colorspace = usd_colorspaces.get(
+                os.path.basename(resolved_path)
+            )
+            if usd_colorspace:
+                # Blender 5.2+ natively translates USD ColorSpaceAPI interop
+                # IDs (e.g. `lin_ap1_scene`, `data`) during `usd_import()`, so
+                # skip overriding them with ImageIO file rules.
+                self.log.debug(
+                    "Keeping colorspace '%s' imported from USD ColorSpaceAPI "
+                    "('%s') for image '%s'.",
+                    image.colorspace_settings.name,
+                    usd_colorspace,
+                    image.name,
+                )
+                continue
+
+            colorspace = self._get_ayon_default_imageio_colorspace(
+                context, resolved_path
+            )
+            if not colorspace:
+                continue
+            try:
+                image.colorspace_settings.name = colorspace
+            except TypeError as exc:
+                self.log.warning(
+                    "Colorspace '%s' not found in current color management "
+                    "for image '%s'. See:\n%s",
+                    colorspace,
+                    image.name,
+                    exc,
+                )
+
+    def _get_ayon_default_imageio_colorspace(
+            self, context: Dict, resolved_path: str) -> Optional[str]:
+        host_name = get_current_host_name()
+        project_name = context["project"]["name"]
+        project_settings = get_project_settings(project_name)
+        folder_path = context["folder"]["path"]
+        task_entity = context.get("task")
+        task_name = task_entity["name"] if task_entity else None
+        config_data = get_imageio_config_preset(
+            project_name,
+            folder_path,
+            task_name,
+            host_name,
+            os.getenv("AYON_APP_NAME"),
+            project_settings=project_settings,
+        )
+        file_rules = (
+            get_imageio_file_rules(project_name, host_name, project_settings)
+            if config_data
+            else None
+        )
+        colorspace = get_colorspace_name_from_filepath(
+            resolved_path,
+            host_name,
+            project_name,
+            config_data=config_data,
+            file_rules=file_rules,
+            project_settings=project_settings,
+            validate=False,
+        )
+        return colorspace
 
     def _link_objects(self, objects, collection, container):
         # Link the imported objects to any collection where the asset group is
@@ -306,7 +466,9 @@ class CacheModelLoader(plugin.BlenderLoader):
         asset_group = bpy.data.objects.new(group_name, object_data=None)
         asset_group.empty_display_type = 'SINGLE_ARROW'
         add_to_ayon_container(asset_group)
-        objects = self._process(libpath, asset_group, group_name, options)
+        objects = self._process(
+            libpath, asset_group, group_name, options, context=context
+        )
 
         # Link the asset group to the active collection
         collection = bpy.context.view_layer.active_layer_collection.collection
@@ -381,7 +543,13 @@ class CacheModelLoader(plugin.BlenderLoader):
             mat = asset_group.matrix_basis.copy()
             self._remove(asset_group)
 
-            objects = self._process(str(libpath), asset_group, object_name, options)
+            objects = self._process(
+                str(libpath),
+                asset_group,
+                object_name,
+                options,
+                context=context,
+            )
 
             container = get_ayon_container()
             self._link_objects(objects, asset_group, container)
