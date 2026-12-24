@@ -351,27 +351,6 @@ class CacheModelLoader(plugin.BlenderLoader):
         falls back to AYON ImageIO file rules otherwise.
         """
         usd_colorspaces = self._get_usd_texture_colorspaces(libpath)
-        project_name = context["project"]["name"]
-        folder_path = context["folder"]["path"]
-        task_entity = context.get("task")
-        task_name = task_entity["name"] if task_entity else None
-        host_name = get_current_host_name()
-        project_settings = get_project_settings(project_name)
-        config_data = get_imageio_config_preset(
-            project_name,
-            folder_path,
-            task_name,
-            host_name,
-            os.getenv("AYON_APP_NAME"),
-            project_settings=project_settings,
-        )
-        file_rules = (
-            get_imageio_file_rules(project_name, host_name, project_settings)
-            if config_data
-            else None
-        )
-        if not usd_colorspaces and not config_data:
-            return
 
         images = set()
         for obj in objects:
@@ -388,15 +367,9 @@ class CacheModelLoader(plugin.BlenderLoader):
             colorspace = usd_colorspaces.get(
                 os.path.basename(resolved_path)
             )
-            if not colorspace and config_data:
-                colorspace = get_colorspace_name_from_filepath(
-                    resolved_path,
-                    host_name,
-                    project_name,
-                    config_data=config_data,
-                    file_rules=file_rules,
-                    project_settings=project_settings,
-                    validate=False,
+            if not colorspace:
+                colorspace = self._get_ayon_default_imageio_colorspace(
+                    context, resolved_path
                 )
             if not colorspace:
                 continue
@@ -410,6 +383,38 @@ class CacheModelLoader(plugin.BlenderLoader):
                     image.name,
                     exc,
                 )
+
+    def _get_ayon_default_imageio_colorspace(
+            self, context: Dict, resolved_path: str) -> Optional[str]:
+        host_name = get_current_host_name()
+        project_name = context["project"]["name"]
+        project_settings = get_project_settings(project_name)
+        folder_path = context["folder"]["path"]
+        task_entity = context.get("task")
+        task_name = task_entity["name"] if task_entity else None
+        config_data = get_imageio_config_preset(
+            project_name,
+            folder_path,
+            task_name,
+            host_name,
+            os.getenv("AYON_APP_NAME"),
+            project_settings=project_settings,
+        )
+        file_rules = (
+            get_imageio_file_rules(project_name, host_name, project_settings)
+            if config_data
+            else None
+        )
+        colorspace = get_colorspace_name_from_filepath(
+            resolved_path,
+            host_name,
+            project_name,
+            config_data=config_data,
+            file_rules=file_rules,
+            project_settings=project_settings,
+            validate=False,
+        )
+        return colorspace
 
     def _link_objects(self, objects, collection, container):
         # Link the imported objects to any collection where the asset group is
