@@ -164,11 +164,6 @@ class AbcCameraLoader(plugin.BlenderLoadPlugin):
             Path(bpy.path.abspath(group_libpath)).resolve())
         normalized_libpath = str(
             Path(bpy.path.abspath(str(libpath))).resolve())
-        self.log.debug(
-            "normalized_group_libpath:\n  %s\nnormalized_libpath:\n  %s",
-            normalized_group_libpath,
-            normalized_libpath,
-        )
         if normalized_group_libpath == normalized_libpath:
             self.log.info("Library already loaded, not updating...")
             return

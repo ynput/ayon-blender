@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from pprint import pformat
 
 import bpy
 
@@ -134,12 +133,6 @@ class FbxCameraLoader(plugin.BlenderLoadPlugin):
         libpath = Path(self.filepath_from_context(context))
         extension = libpath.suffix.lower()
 
-        self.log.info(
-            "Container: %s\nRepresentation: %s",
-            pformat(container.transient_data["host_record"], indent=2),
-            pformat(repre_entity, indent=2),
-        )
-
         assert asset_group, (
             f"The asset is not loaded: {container.scene_identifier}"
         )
@@ -161,11 +154,6 @@ class FbxCameraLoader(plugin.BlenderLoadPlugin):
         )
         normalized_libpath = (
             str(Path(bpy.path.abspath(str(libpath))).resolve())
-        )
-        self.log.debug(
-            "normalized_group_libpath:\n  %s\nnormalized_libpath:\n  %s",
-            normalized_group_libpath,
-            normalized_libpath,
         )
         if normalized_group_libpath == normalized_libpath:
             self.log.info("Library already loaded, not updating...")
