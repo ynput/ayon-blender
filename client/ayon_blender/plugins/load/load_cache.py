@@ -350,29 +350,6 @@ class CacheModelLoader(plugin.BlenderLoader):
         Uses colorspaces authored via USD `ColorSpaceAPI` when present, and
         falls back to AYON ImageIO file rules otherwise.
         """
-        usd_colorspaces = self._get_usd_texture_colorspaces(libpath)
-        project_name = context["project"]["name"]
-        folder_path = context["folder"]["path"]
-        task_entity = context.get("task")
-        task_name = task_entity["name"] if task_entity else None
-        host_name = get_current_host_name()
-        project_settings = get_project_settings(project_name)
-        config_data = get_imageio_config_preset(
-            project_name,
-            folder_path,
-            task_name,
-            host_name,
-            os.getenv("AYON_APP_NAME"),
-            project_settings=project_settings,
-        )
-        file_rules = (
-            get_imageio_file_rules(project_name, host_name, project_settings)
-            if config_data
-            else None
-        )
-        if not usd_colorspaces and not config_data:
-            return
-
         images = set()
         for obj in objects:
             for material_slot in obj.material_slots:
@@ -381,6 +358,17 @@ class CacheModelLoader(plugin.BlenderLoader):
                     continue
                 images.update(lib.iter_images_in_node_tree(material.node_tree))
 
+        if not images:
+            return
+
+        usd_colorspaces = self._get_usd_texture_colorspaces(libpath)
+        imageio_loaded = False
+        project_name = None
+        host_name = None
+        project_settings = None
+        config_data = None
+        file_rules = None
+
         for image in images:
             if not image.filepath or not hasattr(image, "colorspace_settings"):
                 continue
@@ -388,16 +376,40 @@ class CacheModelLoader(plugin.BlenderLoader):
             colorspace = usd_colorspaces.get(
                 os.path.basename(resolved_path)
             )
-            if not colorspace and config_data:
-                colorspace = get_colorspace_name_from_filepath(
-                    resolved_path,
-                    host_name,
-                    project_name,
-                    config_data=config_data,
-                    file_rules=file_rules,
-                    project_settings=project_settings,
-                    validate=False,
-                )
+            if not colorspace:
+                if not imageio_loaded:
+                    imageio_loaded = True
+                    project_name = context["project"]["name"]
+                    folder_path = context["folder"]["path"]
+                    task_entity = context.get("task")
+                    task_name = task_entity["name"] if task_entity else None
+                    host_name = get_current_host_name()
+                    project_settings = get_project_settings(project_name)
+                    config_data = get_imageio_config_preset(
+                        project_name,
+                        folder_path,
+                        task_name,
+                        host_name,
+                        os.getenv("AYON_APP_NAME"),
+                        project_settings=project_settings,
+                    )
+                    file_rules = (
+                        get_imageio_file_rules(
+                            project_name, host_name, project_settings
+                        )
+                        if config_data
+                        else None
+                    )
+                if config_data:
+                    colorspace = get_colorspace_name_from_filepath(
+                        resolved_path,
+                        host_name,
+                        project_name,
+                        config_data=config_data,
+                        file_rules=file_rules,
+                        project_settings=project_settings,
+                        validate=False,
+                    )
             if not colorspace:
                 continue
             try:
