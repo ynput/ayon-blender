@@ -18,6 +18,7 @@ class ExtractAnimationFBX(
     """Extract as animation."""
 
     label = "Extract Animation FBX"
+    section_label = "FBX"
     hosts = ["blender"]
     families = ["animation"]
     optional = True
