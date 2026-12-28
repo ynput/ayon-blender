@@ -12,6 +12,7 @@ class ExtractCameraABC(
     """Extract camera as ABC."""
 
     label = "Extract Camera (ABC)"
+    section_label = "Camera"
     hosts = ["blender"]
     families = ["camera"]
     optional = True
