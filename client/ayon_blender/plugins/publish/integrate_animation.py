@@ -18,6 +18,9 @@ class IntegrateAnimation(
     families = ["setdress"]
 
     def process(self, instance):
+        if not self.is_active(instance.data):
+            return
+
         self.log.debug("Integrate Animation")
 
         representation = instance.data.get('representations')[0]
