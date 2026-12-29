@@ -1,15 +1,18 @@
 import os
 import glob
-import json
 
 import pyblish.api
+from ayon_core.pipeline import publish
+from ayon_core.pipeline.publish import PublishError
 from ayon_blender.api import capture, plugin
-from ayon_blender.api.lib import maintained_time
+from ayon_blender.api.lib import maintained_time, get_capture_preset
 
 import bpy
 
 
-class ExtractThumbnail(plugin.BlenderExtractor):
+class ExtractThumbnail(
+    plugin.BlenderExtractor, publish.OptionalPyblishPluginMixin
+):
     """Extract viewport thumbnail.
 
     Takes review camera and creates a thumbnail based on viewport
@@ -20,21 +23,26 @@ class ExtractThumbnail(plugin.BlenderExtractor):
     label = "Extract Thumbnail"
     hosts = ["blender"]
     families = ["review.playblast"]
+    optional = True
     order = pyblish.api.ExtractorOrder + 0.01
-    presets = "{}"
-    background_images = False
 
     def process(self, instance):
+        if not self.is_active(instance.data):
+            return
+
         self.log.debug("Extracting capture..")
 
         if instance.data.get("thumbnailSource"):
             self.log.debug("Thumbnail source found, skipping...")
             return
 
-        stagingdir = self.staging_dir(instance)
+        # Use a dedicated subdirectory so thumbnail capture does not overwrite
+        # the first frame of ExtractPlayblast in the shared staging directory.
+        stagingdir = os.path.join(self.staging_dir(instance), "thumbnail")
+        os.makedirs(stagingdir, exist_ok=True)
         folder_name = instance.data["folderEntity"]["name"]
         product_name = instance.data["productName"]
-        filename = f"{folder_name}_{product_name}"
+        filename = f"{folder_name}_{product_name}_thumbnail"
 
         path = os.path.join(stagingdir, filename)
 
@@ -42,12 +50,19 @@ class ExtractThumbnail(plugin.BlenderExtractor):
 
         camera = instance.data.get("review_camera", "AUTO")
         start = instance.data.get("frameStart", bpy.context.scene.frame_start)
-        product_base_type = instance.data["productBaseType"]
-        isolate = instance.data("isolate", None)
+        isolate = instance.data.get("isolate", None)
 
-        presets = json.loads(self.presets)
-        preset = presets.get(product_base_type, {})
-
+        task_data = instance.data["anatomyData"].get("task", {})
+        preset = get_capture_preset(
+            task_name=task_data.get("name"),
+            task_type=task_data.get("type"),
+            product_name=instance.data["productName"],
+            product_base_type=instance.data["productBaseType"],
+            project_settings=instance.context.data["project_settings"],
+            class_name=self.__class__.__name__,
+            log=self.log
+        )
+        # additional required parameters for playblast
         preset.update({
             "camera": camera,
             "start_frame": start,
@@ -55,22 +70,36 @@ class ExtractThumbnail(plugin.BlenderExtractor):
             "filename": path,
             "overwrite": True,
             "isolate": isolate,
-            "background_images": instance.data.get("background_images", self.background_images),
-            "log": self.log
+            "log": self.log,
         })
-        preset.setdefault(
-            "image_settings",
-            {
-                "file_format": "PNG",
-                "color_mode": "RGB",
-                "quality": 100,
-            },
-        )
 
+        # This would be removed after the transition of
+        # the new capture preset system.
+        if not preset.get("image_settings"):
+            preset.setdefault(
+                "image_settings",
+                {
+                    "file_format": "PNG",
+                    "color_mode": "RGB",
+                    "color_depth": "8",
+                    "compression": 15,
+                },
+            )
+        file_format = preset["image_settings"].get("file_format", "PNG").upper()
+        if file_format not in {"PNG", "JPEG"}:
+            raise PublishError(
+                f"Thumbnail image format must be PNG or JPEG, got {file_format}"
+            )
+
+        extensions = ("png",) if file_format == "PNG" else ("jpg", "jpeg")
         with maintained_time():
             path = capture(**preset)
 
-        thumbnail = os.path.basename(self._fix_output_path(path))
+        output_path = self._fix_output_path(path, extensions)
+        if not output_path:
+            raise PublishError("Playblast did not produce a thumbnail output.")
+        thumbnail = os.path.basename(output_path)
+        extension = os.path.splitext(thumbnail)[1].lstrip(".").lower()
 
         self.log.debug(f"thumbnail: {thumbnail}")
 
@@ -78,14 +107,14 @@ class ExtractThumbnail(plugin.BlenderExtractor):
 
         representation = {
             "name": "thumbnail",
-            "ext": "png",
+            "ext": extension,
             "files": thumbnail,
             "stagingDir": stagingdir,
             "thumbnail": True
         }
         instance.data["representations"].append(representation)
 
-    def _fix_output_path(self, filepath):
+    def _fix_output_path(self, filepath, extensions):
         """Workaround to return correct filepath.
 
         To workaround this we just glob.glob() for any file extensions and
@@ -101,7 +130,12 @@ class ExtractThumbnail(plugin.BlenderExtractor):
             return None
 
         if not os.path.exists(filepath):
-            files = glob.glob(f"{filepath}.*.png")
+            escaped_filepath = glob.escape(filepath)
+            files = [
+                filename
+                for extension in extensions
+                for filename in glob.glob(f"{escaped_filepath}.*.{extension}")
+            ]
 
             if not files:
                 raise RuntimeError(f"Couldn't find playblast from: {filepath}")
