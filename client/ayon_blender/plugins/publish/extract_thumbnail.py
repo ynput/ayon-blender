@@ -2,6 +2,7 @@ import os
 import glob
 
 import pyblish.api
+from ayon_core.pipeline import publish
 from ayon_core.pipeline.publish import PublishError
 from ayon_blender.api import capture, plugin
 from ayon_blender.api.lib import maintained_time, get_capture_preset
@@ -9,7 +10,9 @@ from ayon_blender.api.lib import maintained_time, get_capture_preset
 import bpy
 
 
-class ExtractThumbnail(plugin.BlenderExtractor):
+class ExtractThumbnail(
+    plugin.BlenderExtractor, publish.OptionalPyblishPluginMixin
+):
     """Extract viewport thumbnail.
 
     Takes review camera and creates a thumbnail based on viewport
@@ -20,19 +23,26 @@ class ExtractThumbnail(plugin.BlenderExtractor):
     label = "Extract Thumbnail"
     hosts = ["blender"]
     families = ["review.playblast"]
+    optional = True
     order = pyblish.api.ExtractorOrder + 0.01
 
     def process(self, instance):
+        if not self.is_active(instance.data):
+            return
+
         self.log.debug("Extracting capture..")
 
         if instance.data.get("thumbnailSource"):
             self.log.debug("Thumbnail source found, skipping...")
             return
 
-        stagingdir = self.staging_dir(instance)
+        # Use a dedicated subdirectory so thumbnail capture does not overwrite
+        # the first frame of ExtractPlayblast in the shared staging directory.
+        stagingdir = os.path.join(self.staging_dir(instance), "thumbnail")
+        os.makedirs(stagingdir, exist_ok=True)
         folder_name = instance.data["folderEntity"]["name"]
         product_name = instance.data["productName"]
-        filename = f"{folder_name}_{product_name}"
+        filename = f"{folder_name}_{product_name}_thumbnail"
 
         path = os.path.join(stagingdir, filename)
 
@@ -120,10 +130,11 @@ class ExtractThumbnail(plugin.BlenderExtractor):
             return None
 
         if not os.path.exists(filepath):
+            escaped_filepath = glob.escape(filepath)
             files = [
                 filename
                 for extension in extensions
-                for filename in glob.glob(f"{filepath}.*.{extension}")
+                for filename in glob.glob(f"{escaped_filepath}.*.{extension}")
             ]
 
             if not files:
