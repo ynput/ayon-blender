@@ -12,6 +12,7 @@ class ExtractFBX(
     """Extract as FBX."""
 
     label = "Extract FBX"
+    section_label = "FBX"
     hosts = ["blender"]
     families = ["model", "rig"]
     optional = True

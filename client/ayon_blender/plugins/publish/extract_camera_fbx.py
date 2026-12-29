@@ -12,6 +12,7 @@ class ExtractCamera(
     """Extract as the camera as FBX."""
 
     label = "Extract Camera (FBX)"
+    section_label = "Camera"
     hosts = ["blender"]
     families = ["camera"]
     optional = True
