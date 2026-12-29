@@ -183,19 +183,8 @@ class ExtractAnimationFBX(
         json_path = os.path.join(stagingdir, json_filename)
 
         json_dict = {
-            "instance_name": asset_group.get(AYON_PROPERTY).get("objectName")
+            "instance_name": asset_group.name
         }
-
-        # collection = instance.data.get("name")
-        # container = None
-        # for obj in bpy.data.collections[collection].objects:
-        #     if obj.type == "ARMATURE":
-        #         container_name = obj.get("ayon").get("container_name")
-        #         container = bpy.data.collections[container_name]
-        # if container:
-        #     json_dict = {
-        #         "instance_name": container.get("ayon").get("instance_name")
-        #     }
 
         with open(json_path, "w+") as file:
             json.dump(json_dict, fp=file, indent=2)

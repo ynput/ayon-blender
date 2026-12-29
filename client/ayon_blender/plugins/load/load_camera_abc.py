@@ -88,14 +88,6 @@ class AbcCameraLoader(plugin.BlenderLoader):
                     name_data = obj.data.name
                     obj.data.name = f"{group_name}:{name_data}"
 
-        # Add AYON metadata
-        for obj in objects:
-            if not obj.get(AYON_PROPERTY):
-                obj[AYON_PROPERTY] = dict()
-
-            ayon_info = obj[AYON_PROPERTY]
-            ayon_info.update({"container_name": group_name})
-
         plugin.deselect_all()
 
         return objects
@@ -147,11 +139,8 @@ class AbcCameraLoader(plugin.BlenderLoader):
             "namespace": namespace or "",
             "loader": str(self.__class__.__name__),
             "representation": context["representation"]["id"],
-            "libpath": libpath,
             "asset_name": asset_name,
-            "objectName": group_name,
             "project_name": context["project"]["name"],
-            "options": options or {}
         }
 
         self[:] = objects
@@ -184,18 +173,10 @@ class AbcCameraLoader(plugin.BlenderLoader):
             f"Unsupported file: {libpath}")
 
         metadata = asset_group.get(AYON_PROPERTY)
-        group_libpath = metadata["libpath"]
-
-        normalized_group_libpath = str(
-            Path(bpy.path.abspath(group_libpath)).resolve())
-        normalized_libpath = str(
-            Path(bpy.path.abspath(str(libpath))).resolve())
-        self.log.debug(
-            "normalized_group_libpath:\n  %s\nnormalized_libpath:\n  %s",
-            normalized_group_libpath,
-            normalized_libpath,
-        )
-        if normalized_group_libpath == normalized_libpath:
+        new_path = lib.normalize_path(str(libpath))
+        if metadata["representation"] == repre_entity["id"] and all(
+            path == new_path for path in lib.get_cache_file_paths(asset_group)
+        ):
             self.log.info("Library already loaded, not updating...")
             return
 
@@ -231,7 +212,6 @@ class AbcCameraLoader(plugin.BlenderLoader):
         if remove_unused_caches:
             bpy.data.batch_remove(remove_unused_caches)
 
-        metadata["libpath"] = str(libpath)
         metadata["representation"] = repre_entity["id"]
         metadata["project_name"] = context["project"]["name"]
 
