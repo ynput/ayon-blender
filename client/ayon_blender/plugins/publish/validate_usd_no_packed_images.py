@@ -59,8 +59,29 @@ class ValidateUSDNoPackedImages(
                 invalid.append(obj)
         return invalid
 
+    def _exports_packed_textures(self, instance) -> bool:
+        """Return whether ExtractUSD will export and publish packed images."""
+        # Only NEW reliably exports packed images next to the USD.
+        project_settings = instance.context.data["project_settings"]
+        extract_settings = (
+            project_settings["blender"]["publish"].get("ExtractUSD", {})
+        )
+        default_mode = extract_settings.get("export_textures_mode", "KEEP")
+        publish_attributes = instance.data.get("publish_attributes", {})
+        mode = publish_attributes.get("ExtractUSD", {}).get(
+            "export_textures_mode", default_mode
+        )
+        return mode == "NEW"
+
     def process(self, instance):
         if not self.is_active(instance.data):
+            return
+
+        if self._exports_packed_textures(instance):
+            self.log.debug(
+                "Skipping packed image validation because ExtractUSD exports"
+                " and publishes packed textures for this configuration."
+            )
             return
 
         invalid = self.get_invalid(instance)
